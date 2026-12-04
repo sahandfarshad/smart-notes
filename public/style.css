@@ -315,3 +315,15 @@ html[data-font="system"] .brand, html[data-font="system"] .tb-name, html[data-fo
 .ivimg .ivrm:hover { background: rgba(220,38,38,.85); }
 @media (max-width: 520px) { .icard .iacts { gap: 4px; } .icard .iacts .bl { display: none; } .icard .iacts .pinbtn, .icard .iacts [data-act=edit], .icard .iacts [data-act=open] { padding-inline: 6px; } }
 @media (max-width: 520px) { .icard .iacts .cl { display: inline; } .icard .iacts:has([data-act=open]) .cl { display: none; } .pinned-wrap { padding: 8px; } }
+
+/* v4.8: public share links */
+#share-dlg { max-width: 460px; }
+#share-dlg select, #sh-url { width: 100%; margin-top: 6px; }
+#sh-url { font-family: ui-monospace, monospace; font-size: .85rem; margin-top: 12px; }
+#iv-shares .shares { margin-top: 14px; border: 1px solid var(--line, #e2e8f0); border-radius: 14px; padding: 10px; }
+#iv-shares .sh-h { font-weight: 700; margin-bottom: 6px; }
+#iv-shares .sh-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--line, #e2e8f0); }
+#iv-shares .sh-item:first-of-type { border-top: 0; }
+#iv-shares .sh-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#iv-shares .sh-m { font-size: .8rem; opacity: .7; white-space: nowrap; }
+#iv-shares .sh-item button { padding: 4px 9px; }

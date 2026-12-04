@@ -353,14 +353,17 @@ async function openFile(f) {
 function openInfoView(i) {
   viewing = i; const imgs = imgsOf(i), files = filesOf(i);
   $('#iv-title').textContent = i.title || '';
-  $('#iv-body').innerHTML = (i.text ? `<div class="ivtext" dir="auto">${esc(i.text)}</div><div class="row"><button type="button" data-iv="copytext" class="primary">📋 کپی متن</button>${firstUrl(i.text) ? '<button type="button" data-iv="open">🔗 باز کردن</button>' : ''}</div>` : '') +
-    (files.length ? `<div class="filelist">${files.map((f, n) => `<div class="fileitem"><span class="fi-ic">📎</span><span class="fi-name" dir="auto">${esc(f.name)}</span><span class="fi-size">${fmtSize(f.size)}</span><button type="button" data-iv="file" data-n="${n}" class="primary">⬇️ دریافت</button></div>`).join('')}</div>` : '') +
-    imgs.map((d, n) => `<figure class="ivimg"><img src="${esc(d)}" alt="" /><button type="button" data-iv="rmimg" data-n="${n}" class="ivrm" title="حذف این عکس">🗑️</button><div class="row">${imgs.length > 1 ? `<span class="hint">${faNum(n + 1)} از ${faNum(imgs.length)}</span>` : ''}<button type="button" data-iv="copy" data-n="${n}">📋 کپی عکس</button><button type="button" data-iv="share" data-n="${n}">📤 اشتراک / ذخیره</button></div></figure>`).join('');
+  $('#iv-body').innerHTML = (i.text ? `<div class="ivtext" dir="auto">${esc(i.text)}</div><div class="row"><button type="button" data-iv="copytext" class="primary">📋 کپی متن</button>${firstUrl(i.text) ? '<button type="button" data-iv="open">🔗 باز کردن</button>' : ''}<button type="button" data-iv="link" data-k="text" title="لینک عمومی برای این متن">🌐 لینک</button></div>` : '') +
+    (files.length ? `<div class="filelist">${files.map((f, n) => `<div class="fileitem"><span class="fi-ic">📎</span><span class="fi-name" dir="auto">${esc(f.name)}</span><span class="fi-size">${fmtSize(f.size)}</span><button type="button" data-iv="file" data-n="${n}" class="primary">⬇️ دریافت</button><button type="button" data-iv="link" data-k="file" data-n="${n}" title="لینک عمومی برای این فایل">🌐</button></div>`).join('')}</div>` : '') +
+    imgs.map((d, n) => `<figure class="ivimg"><img src="${esc(d)}" alt="" /><button type="button" data-iv="rmimg" data-n="${n}" class="ivrm" title="حذف این عکس">🗑️</button><div class="row">${imgs.length > 1 ? `<span class="hint">${faNum(n + 1)} از ${faNum(imgs.length)}</span>` : ''}<button type="button" data-iv="copy" data-n="${n}">📋 کپی عکس</button><button type="button" data-iv="share" data-n="${n}">📤 اشتراک / ذخیره</button><button type="button" data-iv="link" data-k="image" data-n="${n}" title="لینک عمومی برای این عکس">🌐 لینک</button></div></figure>`).join('') +
+    '<div id="iv-shares"></div>';
+  loadShares(i);
   $$('#iv-body [data-iv]').forEach(b => b.onclick = async e => {
     e.preventDefault(); const n = Number(b.dataset.n || 0), act = b.dataset.iv;
     if (act === 'copytext') toast(await copyText(i.text) ? '✅ کپی شد' : 'کپی نشد');
     else if (act === 'open') window.open(firstUrl(i.text), '_blank', 'noopener');
     else if (act === 'file') openFile(files[n]);
+    else if (act === 'link') openShareDialog(i, b.dataset.k, n, files[n]);
     else if (act === 'rmimg') {
       if (!confirm(`عکس ${faNum(n + 1)} حذف شود؟`)) return;
       const rest = imgs.filter((_, k) => k !== n);
@@ -375,6 +378,42 @@ function openInfoView(i) {
   });
   if (!$('#info-view').open) $('#info-view').showModal();
 }
+// ---- public share links (v4.8): one link = one text, image or file of a card; nothing else on the server is reachable
+const EXP_FA = { '1h': '۱ ساعت', '1d': '۱ روز', '7d': '۷ روز', '30d': '۳۰ روز', never: 'بدون انقضا' };
+const shareLeft = s => { if (!s.expires_at) return 'بدون انقضا'; const ms = new Date(s.expires_at) - Date.now(); if (ms <= 0) return 'منقضی شده';
+  const h = ms / 3600e3; return h < 24 ? `${faNum(Math.max(1, Math.round(h)))} ساعت مانده` : `${faNum(Math.round(h / 24))} روز مانده`; };
+async function loadShares(i) {
+  const box = $('#iv-shares'); if (!box) return; let list = [];
+  try { list = await store.shares(i.uid); } catch { return; }
+  if (viewing?.uid !== i.uid || !$('#iv-shares')) return;
+  list = list.filter(s => !s.expires_at || new Date(s.expires_at) > Date.now());
+  $('#iv-shares').innerHTML = list.length ? `<div class="shares"><div class="sh-h">🌐 لینک‌های عمومی این کارت</div>${list.map(s => `<div class="sh-item" data-t="${esc(s.token)}"><span class="sh-l" dir="auto">${esc(s.label)}</span><span class="sh-m">${shareLeft(s)} · ${faNum(s.hits)} بازدید</span><button type="button" data-sh="copy">📋</button><button type="button" data-sh="del" class="danger" title="لغو لینک">✕</button></div>`).join('')}</div>` : '';
+  $$('#iv-shares [data-sh]').forEach(b => b.onclick = async e => {
+    e.preventDefault(); const s = list.find(x => x.token === b.closest('.sh-item').dataset.t); if (!s) return;
+    if (b.dataset.sh === 'copy') toast(await copyText(s.url) ? '✅ لینک کپی شد' : 'کپی نشد');
+    else if (confirm('این لینک لغو شود؟ کسی که آن را دارد دیگر نمی‌تواند باز کند.')) { try { await store.revokeShare(s.token); toast('لینک لغو شد'); loadShares(i); } catch (err) { toast('خطا: ' + err.message); } }
+  });
+}
+let shareReq = null;
+function openShareDialog(i, kind, n, file) {
+  shareReq = { uid: i.uid, kind, n, fileId: file?.id, info: i };
+  $('#sh-what').textContent = kind === 'text' ? 'متن کارت «' + (i.title || '') + '»' : kind === 'image' ? `عکس ${faNum(n + 1)} از «${i.title || ''}»` : `فایل «${file?.name || ''}»`;
+  $('#sh-result').hidden = true; $('#sh-make').hidden = false; $('#sh-exp').disabled = false; $('#sh-url').value = '';
+  $('#share-dlg').showModal();
+}
+$('#sh-make').onclick = async e => {
+  e.preventDefault(); if (!shareReq) return; const b = $('#sh-make'); b.disabled = true;
+  try {
+    const s = await store.createShare({ uid: shareReq.uid, kind: shareReq.kind, n: shareReq.n, fileId: shareReq.fileId, expires: $('#sh-exp').value });
+    $('#sh-url').value = s.url; $('#sh-result').hidden = false; $('#sh-make').hidden = true; $('#sh-exp').disabled = true;
+    $('#sh-note').textContent = 'هر کس این لینک را داشته باشد فقط همین مورد را می‌بیند · ' + EXP_FA[$('#sh-exp').value];
+    if (await copyText(s.url)) toast('✅ لینک ساخته و کپی شد');
+    if (viewing?.uid === shareReq.uid) loadShares(shareReq.info);
+  } catch (err) { toast('خطا: ' + err.message); } finally { b.disabled = false; }
+};
+$('#sh-copy').onclick = async e => { e.preventDefault(); toast(await copyText($('#sh-url').value) ? '✅ لینک کپی شد' : 'کپی نشد'); };
+$('#sh-send').onclick = async e => { e.preventDefault(); const url = $('#sh-url').value; try { if (navigator.share) await navigator.share({ url }); else toast(await copyText(url) ? '✅ لینک کپی شد' : 'کپی نشد'); } catch {} };
+
 $('#info-view').addEventListener('close', () => {
   const a = $('#info-view').returnValue, i = viewing; viewing = null; $('#info-view').returnValue = '';
   if (i && a === 'edit') openInfoEditor(i);

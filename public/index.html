@@ -226,6 +226,24 @@
       </div>
     </form>
   </dialog>
+  <dialog id="share-dlg">
+    <form method="dialog">
+      <h3>🌐 لینک عمومی</h3>
+      <p class="hint" id="sh-what"></p>
+      <label>اعتبار لینک
+        <select id="sh-exp"><option value="1h">۱ ساعت</option><option value="1d">۱ روز</option><option value="7d" selected>۷ روز</option><option value="30d">۳۰ روز</option><option value="never">بدون انقضا</option></select>
+      </label>
+      <div id="sh-result" hidden>
+        <input id="sh-url" readonly dir="ltr" />
+        <p class="hint" id="sh-note"></p>
+        <div class="row"><button type="button" id="sh-copy" class="primary">📋 کپی لینک</button><button type="button" id="sh-send">📤 ارسال</button></div>
+      </div>
+      <div class="row">
+        <button type="button" id="sh-make" class="primary">ساخت لینک</button>
+        <button value="close">بستن</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="info-view">
     <form method="dialog">
       <h3 id="iv-title"></h3>

@@ -49,6 +49,10 @@ export class RemoteStore {
   uploadFile(file, onProgress) { return xhrUpload('/api/files/' + uuid() + '?name=' + encodeURIComponent(file.name) + '&type=' + encodeURIComponent(file.type || ''), this.token, file, onProgress, () => this.onAuth()); }
   async fileUrl(f, inline) { return '/api/files/' + encodeURIComponent(f.id) + '?t=' + encodeURIComponent(this.token) + (inline ? '&inline=1' : ''); }
   regenerateSyncToken() { return this.api('/sync/token/regenerate', { method: 'POST' }); }
+  // public share links (v4.8)
+  shares(uid) { return this.api('/shares?uid=' + encodeURIComponent(uid)); }
+  createShare(b) { return this.api('/shares', { method: 'POST', body: b }); }
+  revokeShare(token) { return this.api('/shares/' + encodeURIComponent(token), { method: 'DELETE' }); }
 }
 
 function xhrUpload(url, token, file, onProgress, onAuth) {
@@ -141,6 +145,16 @@ export class LocalStore {
     return xhrUpload(s.url + '/api/files/' + uuid() + '?name=' + encodeURIComponent(file.name) + '&type=' + encodeURIComponent(file.type || ''), s.key, file, onProgress);
   }
   async fileUrl(f, inline) { const s = await this.server(); return s ? s.url + '/api/files/' + encodeURIComponent(f.id) + '?t=' + encodeURIComponent(s.key) + (inline ? '&inline=1' : '') : ''; }
+  // public share links live on the server (v4.8): the app needs a connected server
+  async srv(path, opts = {}) {
+    const s = await this.server(); if (!s) throw new Error('برای لینک اشتراک، اپ باید به سرور وصل باشد (تنظیمات)');
+    let r; try { r = await fetch(s.url + '/api' + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.key }, body: opts.body ? JSON.stringify(opts.body) : undefined }); }
+    catch { throw new Error('سرور در دسترس نیست'); }
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || ('خطای سرور ' + r.status)); return d;
+  }
+  async shares(uid) { return (await this.server()) ? this.srv('/shares?uid=' + encodeURIComponent(uid)) : []; }
+  async createShare(b) { await this.sync().catch(() => {}); return this.srv('/shares', { method: 'POST', body: b }); } // the card must be on the server first
+  revokeShare(token) { return this.srv('/shares/' + encodeURIComponent(token), { method: 'DELETE' }); }
   async classifyInfo(uid) {
     const i = this.infoCache.find(x => x.uid === uid); if (!i) throw new Error('not found');
     return this.saveInfo({ ...i, category: await this.suggestInfoCategory(i.title) });

@@ -56,6 +56,9 @@ if (!icols.includes('images')) { db.exec("ALTER TABLE infos ADD COLUMN images TE
 if (!icols.includes('category')) db.exec("ALTER TABLE infos ADD COLUMN category TEXT NOT NULL DEFAULT ''");
 if (!icols.includes('files')) db.exec("ALTER TABLE infos ADD COLUMN files TEXT NOT NULL DEFAULT '[]'");
 if (!icols.includes('pinned')) db.exec('ALTER TABLE infos ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0'); // v4.7.1: shown again at the top, stays in its category
+// v4.8: public share links. One random 256-bit token = one item (a card's text, one image or one file). Nothing else is reachable.
+db.exec(`CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, info_uid TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL DEFAULT '', hits INTEGER NOT NULL DEFAULT 0)`);
 db.exec(`CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, type TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
 
 const getSetting = (k, def) => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? JSON.parse(r.value) : def; };
@@ -266,10 +269,54 @@ app.put('/api/files/:id', (req, res) => {
 });
 app.get('/api/files/:id', (req, res) => {
   const f = FILE_ID(req.params.id) && fileRow(req.params.id); if (!f) return res.status(404).json({ error: 'not found' });
-  res.setHeader('Content-Disposition', `${req.query.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
-  res.setHeader('Content-Type', f.type || 'application/octet-stream');
-  res.sendFile(path.join(FILES_DIR, f.id));
+  sendStoredFile(res, f, !!req.query.inline);
 });
+// a stored file, served so that it can never run as a page on this site (sandbox + nosniff; risky types only as download)
+const SAFE_INLINE = /^(image\/(png|jpe?g|gif|webp)|application\/pdf|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|wav|webm))$/i;
+function sendStoredFile(res, f, inline) {
+  const type = SAFE_INLINE.test(f.type || '') ? f.type : 'application/octet-stream';
+  res.setHeader('Content-Disposition', `${inline && type !== 'application/octet-stream' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Content-Type', type);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  // PDFs keep the browser's own viewer (it can't reach this page); everything else is sandboxed
+  res.setHeader('Content-Security-Policy', type === 'application/pdf' ? "default-src 'none'; object-src 'self'; frame-ancestors 'none'" : "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'");
+  res.sendFile(path.join(FILES_DIR, f.id));
+}
+
+// ---- share links (v4.8): created only by the signed-in owner (or the app with the sync key)
+const SHARE_TOKEN = v => /^[A-Za-z0-9_-]{43}$/.test(s(v));
+const imgHash = d => crypto.createHash('sha256').update(s(d)).digest('hex').slice(0, 32);
+const shareRow = t => SHARE_TOKEN(t) ? db.prepare('SELECT * FROM shares WHERE token=?').get(t) : null;
+const shareOut = (r, base) => ({ token: r.token, uid: r.info_uid, kind: r.kind, ref: r.ref, label: r.label, created_at: r.created_at, expires_at: r.expires_at, hits: r.hits, url: base + '/s/' + r.token });
+const baseUrl = req => (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+// what a share points to right now (null when the card, the image or the file is gone)
+function shareTarget(r) {
+  const i = getInfo(r.info_uid); if (!i || i.deleted) return null;
+  if (r.kind === 'text') return i.text ? { kind: 'text', title: i.title, text: i.text } : null;
+  if (r.kind === 'image') { const d = i.images.find(x => imgHash(x) === r.ref); return d ? { kind: 'image', title: i.title, data: d } : null; }
+  if (r.kind === 'file') { const f = i.files.find(x => x.id === r.ref) && fileRow(r.ref); return f ? { kind: 'file', title: i.title, file: f } : null; }
+  return null;
+}
+const EXPIRY = { '1h': 3600e3, '1d': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3, never: 0 };
+app.get('/api/shares', (req, res) => {
+  const uid = s(req.query.uid); const base = baseUrl(req);
+  const rows = uid ? db.prepare('SELECT * FROM shares WHERE info_uid=? ORDER BY created_at DESC').all(uid) : db.prepare('SELECT * FROM shares ORDER BY created_at DESC').all();
+  res.json(rows.filter(r => shareTarget(r)).map(r => shareOut(r, base)));
+});
+app.post('/api/shares', (req, res) => {
+  const b = req.body || {}; const i = getInfo(s(b.uid)); if (!i || i.deleted) return res.status(404).json({ error: 'کارت روی سرور نیست؛ اول همگام‌سازی کنید' });
+  const kind = s(b.kind); let ref = '', label = '';
+  if (kind === 'text') { if (!i.text) return res.status(400).json({ error: 'کارت متن ندارد' }); label = 'متن'; }
+  else if (kind === 'image') { const n = Number(b.n); const d = i.images[n]; if (!d) return res.status(404).json({ error: 'عکس پیدا نشد' }); ref = imgHash(d); label = 'عکس ' + (n + 1); }
+  else if (kind === 'file') { const f = i.files.find(x => x.id === s(b.fileId)); if (!f) return res.status(404).json({ error: 'فایل پیدا نشد' }); ref = f.id; label = f.name; }
+  else return res.status(400).json({ error: 'bad kind' });
+  const ms = EXPIRY[s(b.expires)] ?? EXPIRY['7d'];
+  const now = new Date();
+  const r = { token: crypto.randomBytes(32).toString('base64url'), info_uid: i.uid, kind, ref, label: label.slice(0, 200), created_at: now.toISOString(), expires_at: ms ? new Date(now.getTime() + ms).toISOString() : '', hits: 0 };
+  db.prepare('INSERT INTO shares(token,info_uid,kind,ref,label,created_at,expires_at,hits) VALUES(@token,@info_uid,@kind,@ref,@label,@created_at,@expires_at,@hits)').run(r);
+  res.json(shareOut(r, baseUrl(req)));
+});
+app.delete('/api/shares/:token', (req, res) => { db.prepare('DELETE FROM shares WHERE token=?').run(s(req.params.token)); res.json({ ok: true }); });
 
 // ---- sync (Android app, with the sync token): notes by uid, newest updated_at wins (deletes are tombstones), AI settings newest wins
 app.get('/api/sync', (req, res) => res.json({ notes: allNotes(true), ai: getAi(), infos: allInfos(true), plans: allPlans(true), server_time: new Date().toISOString() }));
@@ -350,6 +397,41 @@ app.post('/api/import', (req, res) => {
     }
   })();
   res.json({ imported: notes.length });
+});
+
+// ---- public share page (no login). Only the exact token opens its one item; wrong/expired/revoked tokens all look the same.
+const badHits = new Map(); // ip -> [count, since]  (slows down guessing, although a 256-bit token can't be guessed)
+setInterval(() => badHits.clear(), 3600e3).unref();
+const shareEsc = v => s(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+app.get('/s/:token', (req, res) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow'); res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'DENY');
+  const ip = req.ip || ''; const b = badHits.get(ip);
+  if (b && b >= 30) return res.status(429).type('text/plain').send('Too many requests');
+  const r = shareRow(req.params.token);
+  const t = r && (!r.expires_at || r.expires_at > new Date().toISOString()) ? shareTarget(r) : null;
+  if (!t) { badHits.set(ip, (b || 0) + 1); return res.status(404).type('text/plain').send('This link does not exist or has expired.'); }
+  db.prepare('UPDATE shares SET hits=hits+1 WHERE token=?').run(r.token);
+  const dl = req.query.dl === '1';
+  if (t.kind === 'file') return sendStoredFile(res, t.file, !dl);
+  if (t.kind === 'image') {
+    const m = /^data:(image\/[a-z]+);base64,(.*)$/.exec(t.data); const buf = Buffer.from(m[2], 'base64');
+    const ext = m[1].split('/')[1].replace('jpeg', 'jpg');
+    res.setHeader('Content-Type', m[1]); res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    res.setHeader('Content-Disposition', `${dl ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent((t.title || 'image') + '.' + ext)}`);
+    return res.send(buf);
+  }
+  if (req.query.raw === '1') { res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'"); return res.type('text/plain; charset=utf-8').send(t.text); }
+  const nonce = crypto.randomBytes(16).toString('base64');
+  res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+  res.type('html').send(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${shareEsc(t.title || 'Shared text')}</title>
+<style nonce="${nonce}">body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f1f5f9;color:#0f172a;display:flex;justify-content:center;padding:24px}
+main{max-width:720px;width:100%;background:#fff;border-radius:18px;box-shadow:0 10px 30px rgba(15,23,42,.08);padding:22px}h1{font-size:1.15rem;margin:0 0 14px}
+pre{white-space:pre-wrap;word-break:break-word;font:inherit;line-height:1.8;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin:0 0 14px}
+button,a.b{font:inherit;border:0;border-radius:10px;padding:9px 16px;background:#2563eb;color:#fff;cursor:pointer;text-decoration:none;display:inline-block}a.b{background:#e2e8f0;color:#0f172a;margin-inline-start:8px}
+@media(prefers-color-scheme:dark){body{background:#0b1220;color:#e2e8f0}main{background:#111a2e}pre{background:#0b1220;border-color:#1e293b}a.b{background:#1e293b;color:#e2e8f0}}</style></head>
+<body><main><h1 dir="auto">${shareEsc(t.title || '')}</h1><pre id="t" dir="auto">${shareEsc(t.text)}</pre><button id="c" type="button">📋 کپی</button><a class="b" href="?raw=1" download="${shareEsc((t.title || 'text') + '.txt')}">⬇️ دریافت</a></main>
+<script nonce="${nonce}">document.getElementById('c').onclick=async function(){try{await navigator.clipboard.writeText(document.getElementById('t').textContent);this.textContent='✅ کپی شد'}catch(e){var r=document.createRange();r.selectNodeContents(document.getElementById('t'));var s=getSelection();s.removeAllRanges();s.addRange(r)}}</script></body></html>`);
 });
 
 app.use(express.static(path.join(__dirname, 'public')));

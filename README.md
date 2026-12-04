@@ -94,6 +94,12 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.8.0 – public share links (like Dropbox)
+- In the card viewer, 🌐 creates a public link for ONE item: the card text, one image or one file. Choose how long it works (1 hour, 1 day, 7 days, 30 days or no expiry).
+- The link is a random 256-bit token (/s/…). It opens only that item; no login, no access to anything else. Wrong, expired or revoked links all show the same "not found".
+- Every link of a card is listed in the viewer with its views; ✕ revokes it. Deleting the card, the image or the file also kills its link.
+- Shared files are served sandboxed (an uploaded HTML/SVG can never run on your panel). Use SSL so links are not sent in plain text.
+
 ## v4.7.3 – Android app update
 - The Android app gets everything from v4.5–v4.7.2: menu groups, plans, pinned cards, multi-image cards, categories, deleting single images.
 - Files can now be added from the phone too (📎 افزودن فایل). They upload straight to your server, so the app must be connected (Settings). Text, images and files are never sent to the AI.
