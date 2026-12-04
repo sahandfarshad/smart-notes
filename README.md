@@ -94,6 +94,10 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.6.1 – category picker, polished look
+- Card editor shows existing categories as chips to tap (no typing needed).
+- More refined design: gradient accents, glass surfaces, hover glow on cards (sizes unchanged).
+
 ## v4.6 – login page, new look, files on cards
 - Web panel shows only a login page until you sign in.
 - New design with light / dark theme (button at the top; the last choice is remembered). Version shown at the top and in the SSH manager (`smartnotes`), which also says when a newer version is available.

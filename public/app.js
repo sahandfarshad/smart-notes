@@ -355,11 +355,20 @@ function renderFileList() {
     <span class="fi-size">${f.uploading ? faNum(Math.round((f.progress || 0) * 100)) + '٪' : fmtSize(f.size)}</span>${f.uploading ? `<span class="fi-bar"><i style="width:${Math.round((f.progress || 0) * 100)}%"></i></span>` : `<button type="button" data-rmf="${n}" class="danger" title="حذف فایل">✕</button>`}</div>`).join('');
   $$('#info-filelist [data-rmf]').forEach(b => b.onclick = e => { e.preventDefault(); infoFiles.splice(Number(b.dataset.rmf), 1); renderFileList(); });
 }
+// existing categories as tappable chips (a datalist hides every other option once the field has a value)
+function renderCatPick() {
+  const f = $('#info-form'), cur = f.category.value.trim(), cats = infoCats();
+  $('#info-catpick').innerHTML = cats.length ? '<span class="hint">دسته‌های موجود:</span>' + cats.map(c => `<button type="button" data-cat="${esc(c)}" class="${c === cur ? 'active' : ''}">${esc(c)}</button>`).join('')
+    + (cur ? '<button type="button" data-cat="" class="clear" title="بدون دسته">✕ بدون دسته</button>' : '') : '';
+  $$('#info-catpick [data-cat]').forEach(b => b.onclick = e => { e.preventDefault(); f.category.value = b.dataset.cat; renderCatPick(); });
+}
+$('#info-form').category.addEventListener('input', renderCatPick);
 function openInfoEditor(i) {
   infoEditing = i || { uid: uuid() }; const f = $('#info-form');
   $('#info-head').textContent = i ? 'ویرایش' : 'افزودن به اطلاعات کاربردی';
   f.title.value = i?.title || ''; f.text.value = i?.text || ''; f.category.value = i?.category || (page === 'infocats' && icat && icat !== NO_CAT ? icat : '');
   $('#info-cats').innerHTML = infoCats().map(c => `<option value="${esc(c)}"></option>`).join('');
+  renderCatPick();
   infoImages = i ? [...imgsOf(i)] : []; renderGallery();
   infoFiles = i ? filesOf(i).map(x => ({ ...x })) : []; renderFileList();
   $('#info-addfile-l').hidden = isApp; // uploading from the phone comes with the app update
@@ -405,7 +414,7 @@ $('#info-suggest').onclick = async e => {
   e.preventDefault(); const f = $('#info-form'), b = e.currentTarget, title = f.title.value.trim();
   if (!title) return toast('اول عنوان را بنویسید؛ فقط عنوان برای هوش مصنوعی فرستاده می‌شود');
   b.disabled = true; b.textContent = '…';
-  try { f.category.value = await store.suggestInfoCategory(title); } catch (err) { toast('❌ ' + aiErr(err.message)); }
+  try { f.category.value = await store.suggestInfoCategory(title); renderCatPick(); } catch (err) { toast('❌ ' + aiErr(err.message)); }
   finally { b.disabled = false; b.textContent = '🤖 پیشنهاد'; }
 };
 // don't close the editor while files are still uploading
