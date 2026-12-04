@@ -230,7 +230,7 @@ EOF
   nginx -t >/dev/null 2>&1 || { err "nginx config test failed:"; nginx -t; rm -f "$c" /etc/nginx/sites-enabled/smart-notes.conf; return 1; }
   systemctl reload nginx 2>/dev/null || nginx -s reload
   info "Requesting a free Let's Encrypt certificate (certbot)..."
-  certbot --nginx -d "$d" --non-interactive --agree-tos --register-unsafely-without-email --redirect || {
+  certbot --nginx -d "$d" --cert-name "smartnotes-${d}" --non-interactive --agree-tos --register-unsafely-without-email --redirect || {
     err "certbot failed. Check that ${d} points to this server and port 80 is reachable from the internet."
     rm -f "$c" /etc/nginx/sites-enabled/smart-notes.conf; systemctl reload nginx 2>/dev/null || nginx -s reload; return 1; }
   setenv DOMAIN "$d"; setenv SSL_MODE "nginx"; setenv BIND "127.0.0.1"
