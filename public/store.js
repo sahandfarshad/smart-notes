@@ -136,7 +136,10 @@ export class LocalStore {
   // only the title goes to the AI
   async suggestInfoCategory(title) { return classifyInfoTitle(await this.provider(), title, this.infoCategories()); }
   // files live on the server: the app can open them once it is connected; uploading from the app comes in the app update
-  async uploadFile() { throw new Error('آپلود فایل فعلاً فقط از پنل وب'); }
+  async uploadFile(file, onProgress) { // v4.7.3: straight from the phone to your server (sync key), never to the AI
+    const s = await this.server(); if (!s) throw new Error('برای افزودن فایل، اول اپ را به سرور وصل کنید (تنظیمات)');
+    return xhrUpload(s.url + '/api/files/' + uuid() + '?name=' + encodeURIComponent(file.name) + '&type=' + encodeURIComponent(file.type || ''), s.key, file, onProgress);
+  }
   async fileUrl(f, inline) { const s = await this.server(); return s ? s.url + '/api/files/' + encodeURIComponent(f.id) + '?t=' + encodeURIComponent(s.key) + (inline ? '&inline=1' : '') : ''; }
   async classifyInfo(uid) {
     const i = this.infoCache.find(x => x.uid === uid); if (!i) throw new Error('not found');

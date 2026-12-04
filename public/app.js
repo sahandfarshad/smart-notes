@@ -407,7 +407,7 @@ function openInfoEditor(i) {
   renderCatPick();
   infoImages = i ? [...imgsOf(i)] : []; renderGallery();
   infoFiles = i ? filesOf(i).map(x => ({ ...x })) : []; renderFileList();
-  $('#info-addfile-l').hidden = isApp; // uploading from the phone comes with the app update
+  $('#info-addfile-l').hidden = false; // v4.7.3: the app uploads too (needs a connected server)
   $('#info-del').hidden = !i;
   $('#info-editor').returnValue = ''; $('#info-editor').showModal();
   if (!i) setTimeout(() => f.title.focus(), 50);

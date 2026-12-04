@@ -94,6 +94,10 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.7.3 – Android app update
+- The Android app gets everything from v4.5–v4.7.2: menu groups, plans, pinned cards, multi-image cards, categories, deleting single images.
+- Files can now be added from the phone too (📎 افزودن فایل). They upload straight to your server, so the app must be connected (Settings). Text, images and files are never sent to the AI.
+
 ## v4.7.2 – SSL that works next to other programs
 - SSL (menu option 7) no longer needs Caddy/Docker Hub or nginx: certbot gets the certificate on the host and the app serves HTTPS itself on the port you choose (443 if free, otherwise e.g. 8443).
 - If port 80 is used by another program (xray, a panel, nginx…), the manager shows which one and asks to pause it for about a minute; it is started again automatically. Renewals (about every 60 days) do the same short pause. Renewed certificates are picked up without a restart.
