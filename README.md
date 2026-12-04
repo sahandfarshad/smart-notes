@@ -94,6 +94,11 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.7.2 – SSL that works next to other programs
+- SSL (menu option 7) no longer needs Caddy/Docker Hub or nginx: certbot gets the certificate on the host and the app serves HTTPS itself on the port you choose (443 if free, otherwise e.g. 8443).
+- If port 80 is used by another program (xray, a panel, nginx…), the manager shows which one and asks to pause it for about a minute; it is started again automatically. Renewals (about every 60 days) do the same short pause. Renewed certificates are picked up without a restart.
+- Removing SSL (option 8) also deletes the certificate, so the renewal pauses stop.
+
 ## v4.7.1 – pinned useful cards, delete one image
 - Pin (📌) a useful card: it shows again at the top under "پرکاربردها" and also stays in its own place and category.
 - Files on a card now show a paperclip 📎 instead of the pin.

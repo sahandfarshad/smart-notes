@@ -355,3 +355,18 @@ app.post('/api/import', (req, res) => {
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.listen(PORT, () => console.log(`Smart Notes listening on :${PORT}`));
+// v4.7.2: built-in HTTPS (certificate from certbot on the host, mounted read-only). Plain HTTP on PORT stays for the manager.
+const SSL_CERT = process.env.SSL_CERT || '', SSL_KEY = process.env.SSL_KEY || '';
+const SSL_PORT = Number(process.env.SSL_PORT_INTERNAL || 8443);
+if (SSL_CERT && SSL_KEY) {
+  const readTls = () => ({ cert: fs.readFileSync(SSL_CERT), key: fs.readFileSync(SSL_KEY) });
+  try {
+    const { createServer } = await import('node:https');
+    const srv = createServer(readTls(), app);
+    srv.listen(SSL_PORT, () => console.log(`Smart Notes HTTPS on :${SSL_PORT}`));
+    let last = '';
+    setInterval(() => { // pick up renewed certificates without a restart
+      try { const t = readTls(); const sig = crypto.createHash('sha1').update(t.cert).digest('hex'); if (last && sig !== last) { srv.setSecureContext(t); console.log('TLS certificate reloaded'); } last = sig; } catch {}
+    }, 6 * 3600e3).unref();
+  } catch (e) { console.error('HTTPS disabled:', e.message); }
+}

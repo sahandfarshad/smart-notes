@@ -35,12 +35,13 @@ server_ip() {
 }
 panel_url() {
   local d; d=$(getenv DOMAIN)
-  if [ -n "$d" ]; then echo "https://${d}"; else echo "http://$(getenv SERVER_IP):$(getenv PORT)"; fi
+  if [ -n "$d" ] && [ "$(getenv SSL_MODE)" = "app" ]; then local p; p=$(getenv PORT); if [ "$p" = "443" ]; then echo "https://${d}"; else echo "https://${d}:${p}"; fi
+  elif [ -n "$d" ]; then echo "https://${d}"; else echo "http://$(getenv SERVER_IP):$(getenv PORT)"; fi
 }
 installed() { [ -f "$ENVF" ] && [ -f "${DIR}/docker-compose.yml" ]; }
 dc() {
   local prof=()
-  [ -n "$(getenv DOMAIN)" ] && [ "$(getenv SSL_MODE)" != "nginx" ] && prof=(--profile ssl)
+  [ -n "$(getenv DOMAIN)" ] && { [ -z "$(getenv SSL_MODE)" ] || [ "$(getenv SSL_MODE)" = "caddy" ]; } && prof=(--profile ssl) # legacy caddy setups
   (cd "$DIR" && docker compose "${prof[@]}" "$@")
 }
 is_running() { [ "$(docker inspect -f '{{.State.Running}}' "$APP" 2>/dev/null)" = "true" ]; }
@@ -83,9 +84,10 @@ services:
       PORT_INTERNAL: "8080"
       DATA_DIR: /data
     ports:
-      - "${BIND}:${PORT}:8080"
+      - "${BIND}:${PORT}:${INNER_PORT:-8080}"
     volumes:
       - ./data:/data
+      - /etc/letsencrypt:/etc/letsencrypt:ro
 
   caddy:
     image: caddy:2-alpine
@@ -191,101 +193,103 @@ do_port() {
   ok "Port changed to ${PORT_IN}. Panel: $(panel_url)"
   [ -n "$(getenv DOMAIN)" ] || warn "Connected Android apps must re-connect with the new token (menu: Show sync token)."
 }
-nginx_active() { command -v nginx >/dev/null && (systemctl is-active --quiet nginx 2>/dev/null || pgrep -x nginx >/dev/null); }
-nginx_conf() { if [ -d /etc/nginx/sites-available ]; then echo "/etc/nginx/sites-available/smart-notes.conf"; else echo "/etc/nginx/conf.d/smart-notes.conf"; fi; }
-ssl_revert() { # back to http://IP:PORT after a failed attempt
-  setenv DOMAIN ""; setenv SSL_MODE ""; setenv BIND "0.0.0.0"; rm -f "${DIR}/Caddyfile"; apply >/dev/null 2>&1
-  warn "SSL was not enabled. Panel is still at: $(panel_url)"
-}
-# SSL through the nginx that already uses ports 80/443 (other sites keep working)
-do_ssl_nginx() {
-  local d="$1" c port; c=$(nginx_conf); port=$(getenv PORT)
-  if ! command -v certbot >/dev/null || ! certbot plugins 2>/dev/null | grep -q nginx; then
-    info "Installing certbot (for nginx)..."
-    if command -v apt-get >/dev/null; then apt-get update -qq >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbot-nginx >/dev/null 2>&1
-    elif command -v dnf >/dev/null; then dnf install -y -q certbot python3-certbot-nginx >/dev/null 2>&1
-    elif command -v yum >/dev/null; then yum install -y -q certbot python3-certbot-nginx >/dev/null 2>&1; fi
-    command -v certbot >/dev/null || { err "Could not install certbot. Install it manually: apt install certbot python3-certbot-nginx"; return 1; }
+# ---- SSL (v4.7.2): certbot on the host + HTTPS served by the app itself.
+# Works next to anything (xray, nginx, panels...): if port 80 is busy we ask to pause its owner for ~1 minute.
+port_owner_pid() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2; }
+# sets OWN_NAME, STOP_CMD, START_CMD for whatever listens on port $1
+port_owner() {
+  local pid unit c; OWN_NAME=""; STOP_CMD=""; START_CMD=""
+  pid=$(port_owner_pid "$1"); [ -z "$pid" ] && return 1
+  OWN_NAME=$(ps -o comm= -p "$pid" 2>/dev/null)
+  if [ "$OWN_NAME" = "docker-proxy" ] && command -v docker >/dev/null; then
+    c=$(docker ps --filter "publish=$1" --format '{{.Names}}' | head -1)
+    [ -n "$c" ] && { OWN_NAME="docker container ${c}"; STOP_CMD="docker stop ${c}"; START_CMD="docker start ${c}"; }
+    return 0
   fi
-  cat > "$c" <<EOF
-# Smart Notes (managed by smartnotes) - reverse proxy to the app container
-server {
-    listen 80;
-    server_name ${d};
-    client_max_body_size 600m;
-    location / {
-        proxy_pass http://127.0.0.1:${port};
-        proxy_http_version 1.1;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-        proxy_read_timeout 600s;
-        proxy_send_timeout 600s;
-        proxy_request_buffering off;
-    }
-}
-EOF
-  [ -d /etc/nginx/sites-enabled ] && ln -sf "$c" /etc/nginx/sites-enabled/smart-notes.conf
-  nginx -t >/dev/null 2>&1 || { err "nginx config test failed:"; nginx -t; rm -f "$c" /etc/nginx/sites-enabled/smart-notes.conf; return 1; }
-  systemctl reload nginx 2>/dev/null || nginx -s reload
-  info "Requesting a free Let's Encrypt certificate (certbot)..."
-  certbot --nginx -d "$d" --cert-name "smartnotes-${d}" --non-interactive --agree-tos --register-unsafely-without-email --redirect || {
-    err "certbot failed. Check that ${d} points to this server and port 80 is reachable from the internet."
-    rm -f "$c" /etc/nginx/sites-enabled/smart-notes.conf; systemctl reload nginx 2>/dev/null || nginx -s reload; return 1; }
-  setenv DOMAIN "$d"; setenv SSL_MODE "nginx"; setenv BIND "127.0.0.1"
-  apply || return 1
+  unit=$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ')
+  if [[ "$unit" == *.service ]] && [ "$unit" != "docker.service" ] && [ "$unit" != "containerd.service" ]; then
+    OWN_NAME="${OWN_NAME} (service ${unit})"; STOP_CMD="systemctl stop ${unit}"; START_CMD="systemctl start ${unit}"
+  fi
   return 0
 }
+ensure_certbot() {
+  command -v certbot >/dev/null && return 0
+  info "Installing certbot..."
+  if command -v apt-get >/dev/null; then apt-get update -qq >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot >/dev/null 2>&1
+  elif command -v dnf >/dev/null; then dnf install -y -q certbot >/dev/null 2>&1
+  elif command -v yum >/dev/null; then yum install -y -q epel-release >/dev/null 2>&1; yum install -y -q certbot >/dev/null 2>&1; fi
+  command -v certbot >/dev/null || { err "Could not install certbot (try: apt install certbot)."; return 1; }
+}
+remove_legacy_proxy() { # older versions used caddy or nginx in front of the app
+  case "$(getenv SSL_MODE)" in
+    nginx) rm -f /etc/nginx/sites-available/smart-notes.conf /etc/nginx/sites-enabled/smart-notes.conf /etc/nginx/conf.d/smart-notes.conf; systemctl reload nginx >/dev/null 2>&1 ;;
+    app) ;;
+    *) [ -n "$(getenv DOMAIN)" ] && (cd "$DIR" && docker compose --profile ssl stop caddy >/dev/null 2>&1; docker compose --profile ssl rm -f caddy >/dev/null 2>&1) ;;
+  esac
+}
 do_ssl() {
-  local d ip dip busy=0
+  local d ip dip hp def a pre="" post="" name
   read -rp "Domain (must already point to this server, e.g. notes.example.com): " d
-  d=$(echo "$d" | sed -E 's#^https?://##; s#/.*$##' | tr 'A-Z' 'a-z')
+  d=$(echo "$d" | sed -E 's#^https?://##; s#/.*$##; s#:.*$##' | tr 'A-Z' 'a-z')
   [ -z "$d" ] && { warn "Cancelled."; return; }
+  docker exec "$APP" grep -q SSL_PORT_INTERNAL /app/server.js 2>/dev/null || { err "This needs app version 4.7.2 or newer. Run Update first (option 12)."; return; }
   ip=$(getenv SERVER_IP)
   dip=$(getent ahostsv4 "$d" 2>/dev/null | awk 'NR==1{print $1}')
   if [ "$dip" != "$ip" ]; then
     warn "DNS of ${d} points to '${dip:-nothing}', this server is ${ip}."
     read -rp "Continue anyway? [y/N]: " a; [[ "$a" =~ ^[Yy]$ ]] || return
   fi
-  open_fw 80; open_fw 443
-  if ! docker ps --format '{{.Names}}' | grep -q '^smart-notes-caddy$'; then
-    for p in 80 443; do port_free "$p" || busy=1; done
+  # 1) port for the HTTPS panel
+  if port_free 443 || [ "$(getenv PORT)" = "443" ]; then def=443; else def=8443; fi
+  while true; do
+    read -rp "HTTPS port for the panel [${def}]: " hp; hp=${hp:-$def}
+    valid_port "$hp" || { warn "Enter a number between 1 and 65535."; continue; }
+    if [ "$hp" = "80" ]; then warn "Port 80 is needed for the certificate. Choose another one."; continue; fi
+    if [ "$hp" != "$(getenv PORT)" ] && ! port_free "$hp"; then port_owner "$hp"; warn "Port ${hp} is used by ${OWN_NAME:-another program}. Choose another one (e.g. 8443)."; continue; fi
+    break
+  done
+  # 2) port 80 is needed for about a minute so Let's Encrypt can verify the domain
+  ensure_certbot || return
+  if ! port_free 80; then
+    port_owner 80
+    echo -e "${Y}[!!]${N} Port 80 is used by: ${W}${OWN_NAME:-unknown program}${N}"
+    if [ -z "$STOP_CMD" ]; then
+      err "It can't be paused automatically. Stop it yourself for a minute, run this option again, then start it again."
+      return
+    fi
+    echo "   To get the certificate it must be paused for about 1 minute; it is started again automatically."
+    echo "   The same short pause happens on each automatic renewal (about every 60 days)."
+    read -rp "Pause it now? [y/N]: " a; [[ "$a" =~ ^[Yy]$ ]] || { warn "Cancelled."; return; }
+    pre="$STOP_CMD"; post="$START_CMD"
   fi
-  if [ "$(getenv SSL_MODE)" = "nginx" ] || { [ "$busy" = 1 ] && nginx_active; }; then
-    info "nginx already uses ports 80/443 - using it for SSL (your other sites keep working)."
-    if do_ssl_nginx "$d"; then sleep 2; ok "SSL is active: https://${d}"; warn "Panel address changed to $(panel_url). Re-connect the Android app with the new token."
-    else ssl_revert; fi
-    return
-  fi
-  if [ "$busy" = 1 ]; then
-    err "Ports 80/443 are used by another program (not nginx). Stop it, or put this app behind it manually (proxy to 127.0.0.1:$(getenv PORT))."
-    return
-  fi
-  printf '%s {\n    encode gzip\n    reverse_proxy app:8080\n}\n' "$d" > "${DIR}/Caddyfile"
-  setenv DOMAIN "$d"; setenv SSL_MODE "caddy"; setenv BIND "127.0.0.1"
+  open_fw 80; open_fw "$hp"
+  name="smartnotes-${d}"
   info "Requesting a free Let's Encrypt certificate..."
-  if ! (cd "$DIR" && docker compose --profile ssl pull caddy); then
-    err "Could not download the Caddy image from Docker Hub (403 = Docker Hub blocks this server's country)."
-    warn "Fix: install nginx (apt install nginx) and run this option again; it will use nginx + certbot instead."
-    ssl_revert; return
+  local args=(certonly --standalone -d "$d" --cert-name "$name" --non-interactive --agree-tos --register-unsafely-without-email)
+  [ -n "$pre" ] && args+=(--pre-hook "$pre" --post-hook "$post")
+  if ! certbot "${args[@]}"; then
+    [ -n "$post" ] && $post >/dev/null 2>&1 # make sure it runs again
+    err "Could not get the certificate. Check that ${d} points to ${ip} and port 80 is reachable from the internet."
+    return
   fi
-  apply || { ssl_revert; return; }
-  sleep 8
-  if curl -sfo /dev/null --max-time 15 "https://${d}/api/info"; then ok "SSL is active: https://${d}"; else warn "Certificate not ready yet. Check in a minute: https://${d}  (logs: docker logs smart-notes-caddy)"; fi
+  [ -n "$post" ] && { sleep 2; port_free 80 && { warn "Starting it again..."; $post; }; }
+  ok "Certificate saved (renews automatically)."
+  remove_legacy_proxy; rm -f "${DIR}/Caddyfile"
+  setenv DOMAIN "$d"; setenv SSL_MODE "app"; setenv PORT "$hp"; setenv BIND "0.0.0.0"; setenv INNER_PORT "8443"
+  setenv SSL_CERT "/etc/letsencrypt/live/${name}/fullchain.pem"; setenv SSL_KEY "/etc/letsencrypt/live/${name}/privkey.pem"
+  write_compose; apply || { err "Could not restart the app."; return; }
+  sleep 4
+  if curl -sfo /dev/null --max-time 15 "$(panel_url)/api/info"; then ok "SSL is active: $(panel_url)"
+  else warn "Panel did not answer yet. Try in a minute: $(panel_url)  (logs: docker logs ${APP})"; fi
   warn "Panel address changed to $(panel_url). Re-connect the Android app with the new token."
 }
 do_ssl_remove() {
   [ -z "$(getenv DOMAIN)" ] && { warn "SSL is not configured."; return; }
   read -rp "Remove SSL and go back to http://IP:PORT ? [y/N]: " a; [[ "$a" =~ ^[Yy]$ ]] || return
-  if [ "$(getenv SSL_MODE)" = "nginx" ]; then
-    rm -f "$(nginx_conf)" /etc/nginx/sites-enabled/smart-notes.conf
-    systemctl reload nginx 2>/dev/null || nginx -s reload
-  else
-    (cd "$DIR" && docker compose --profile ssl stop caddy >/dev/null 2>&1; docker compose --profile ssl rm -f caddy >/dev/null 2>&1)
-  fi
-  setenv DOMAIN ""; setenv SSL_MODE ""; setenv BIND "0.0.0.0"; rm -f "${DIR}/Caddyfile"
-  apply
+  remove_legacy_proxy
+  [ "$(getenv SSL_MODE)" = "app" ] && command -v certbot >/dev/null && certbot delete --cert-name "smartnotes-$(getenv DOMAIN)" --non-interactive >/dev/null 2>&1 # stops renewals (and their pauses)
+  setenv DOMAIN ""; setenv SSL_MODE ""; setenv BIND "0.0.0.0"; setenv INNER_PORT "8080"; setenv SSL_CERT ""; setenv SSL_KEY ""; rm -f "${DIR}/Caddyfile"
+  write_compose; apply
   ok "SSL removed. Panel: $(panel_url)"
   warn "Re-connect the Android app with the new token."
 }
