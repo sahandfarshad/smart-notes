@@ -234,7 +234,8 @@ do_backup() {
   is_running || { err "Smart Notes is not running."; return; }
   local f="/root/smart-notes-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
   docker exec "$APP" node cli.js backup /data/backup.db >/dev/null && \
-  tar -czf "$f" -C "${DIR}/data" backup.db && rm -f "${DIR}/data/backup.db" && ok "Backup saved: $f"
+  local extra=(); [ -d "${DIR}/data/files" ] && extra=(files) # files attached to useful-info cards
+  tar -czf "$f" -C "${DIR}/data" backup.db "${extra[@]}" && rm -f "${DIR}/data/backup.db" && ok "Backup saved: $f"
 }
 do_restore() {
   local f; ls -1t /root/smart-notes-backup-*.tar.gz 2>/dev/null | head -5
@@ -264,17 +265,25 @@ do_uninstall() {
 }
 
 # ------------------------------------------------------------------ menu
+app_version() { # version of the running app (works with every image version)
+  docker exec "$APP" wget -qO- "http://127.0.0.1:8080/api/info" 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'
+}
+latest_version() { curl -fsSL --max-time 4 "${RAW}/public/version.js" 2>/dev/null | sed -n "s/.*VERSION = '\([^']*\)'.*/\1/p"; }
 menu() {
+  local latest; latest=$(latest_version)
   while true; do
     clear
-    local st ssl
+    local st ssl ver upd=""
+    ver=$(app_version); ver=${ver:-?}
+    [ -n "$latest" ] && [ "$ver" != "?" ] && [ "$latest" != "$ver" ] && upd="   ${Y}(v${latest} available: choose 12 to update)${N}"
     if is_running; then st="${G}running${N}"; else st="${R}stopped${N}"; fi
     if [ -n "$(getenv DOMAIN)" ]; then ssl="${G}on${N}"; else ssl="${Y}off${N}"; fi
     echo -e "${W}==============================================${N}"
-    echo -e "${W}            Smart Notes - Manager${N}"
+    echo -e "${W}        Smart Notes - Manager   ${B}v${ver}${N}"
     echo -e "${W}==============================================${N}"
     echo -e "  Panel  : ${B}$(panel_url)${N}"
     echo -e "  Status : ${st}     SSL: ${ssl}     User: $(getenv APP_USER)"
+    echo -e "  Version: ${W}v${ver}${N}${upd}"
     echo -e "${W}----------------------------------------------${N}"
     echo "   1) Start"
     echo "   2) Stop"

@@ -94,6 +94,13 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.6 – login page, new look, files on cards
+- Web panel shows only a login page until you sign in.
+- New design with light / dark theme (button at the top; the last choice is remembered). Version shown at the top and in the SSH manager (`smartnotes`), which also says when a newer version is available.
+- "کاربردی" tab is ordered strictly by the time each card was added; the AI changes nothing there. New tab "دسته‌ها" shows the same cards grouped by category (the AI only sees titles).
+- Any file can be attached to a card (each up to 500 MB, stored in `data/files`, never sent to the AI); cards with files show 📌. SSH backup includes the files.
+- Released to the web panel first (`[web-only]`).
+
 ## v4.5 – useful info: several images, categories, same-size cards
 - A card can hold up to 20 images together with its text; tap the picture to see, copy or share each one.
 - Categories for cards with chips on top. The AI suggests a category **from the title only** (endpoint `POST /api/infos/:uid/classify`); the text and images are never sent.

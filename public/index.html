@@ -3,17 +3,41 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#0b1220" />
+  <script>/* theme before first paint: last choice, else the system's */
+    (function () { var t = localStorage.getItem('sn_theme'); if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; document.documentElement.dataset.theme = t; })();
+  </script>
   <title>دفترچه هوشمند</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon-512.png" />
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="booting">
+  <!-- login: the only thing shown until the user signs in (web panel) -->
+  <section id="login-screen" hidden>
+    <form id="login-form" class="login-card">
+      <img src="icon.svg" alt="" class="login-logo" />
+      <h2>دفترچه هوشمند</h2>
+      <p class="hint">برای ادامه وارد شوید</p>
+      <input id="username" placeholder="نام کاربری" autocomplete="username" dir="ltr" required />
+      <input id="password" type="password" placeholder="رمز عبور" autocomplete="current-password" dir="ltr" required />
+      <button class="primary">ورود</button>
+      <p id="login-msg" class="err"></p>
+      <span class="ver login-ver"></span>
+    </form>
+  </section>
+
+  <header id="topbar">
+    <img src="icon.svg" alt="" class="logo" />
+    <div class="tb-name">دفترچه هوشمند <span class="ver app-ver"></span></div>
+    <span id="sync-badge" class="badge" hidden></span>
+    <span class="grow"></span>
+    <button id="theme-btn" class="icon-btn" title="تم روشن / تاریک" aria-label="تم">🌙</button>
+  </header>
+
   <!-- PAGE 1: add + instant search -->
   <section id="page-home" class="page active">
-    <div class="brand">📒 دفترچه هوشمند <span id="sync-badge" class="badge" hidden></span></div>
     <div class="composer">
       <textarea id="raw" rows="2" placeholder="چی رو ثبت کنم؟ مثلاً: روغن ماشین عوض شد، کیلومتر ۸۵۰۰۰"></textarea>
       <button id="save" class="primary">ثبت</button>
@@ -28,13 +52,23 @@
 
   <!-- PAGE: useful info (links, texts, images for everyday use; the AI never sees this) -->
   <section id="page-info" class="page">
-    <div class="brand">📎 اطلاعات کاربردی <span class="badge" title="متن و عکس‌ها هیچ‌وقت برای هوش مصنوعی فرستاده نمی‌شوند؛ فقط عنوان کارت برای دسته‌بندی">🔒 هوش مصنوعی فقط عنوان را می‌بیند</span></div>
+    <div class="brand">📎 اطلاعات کاربردی <span class="badge" title="این تب فقط به ترتیب زمان ثبت چیده می‌شود و هوش مصنوعی چیزی را در آن تغییر نمی‌دهد">🕒 به ترتیب زمان ثبت · 🔒 دور از هوش مصنوعی</span></div>
     <div class="row info-top">
       <div class="searchbox"><span>🔍</span><input id="qi" type="search" placeholder="جستجو در اطلاعات کاربردی…" autocomplete="off" /></div>
       <button id="info-add" class="primary">➕ افزودن</button>
     </div>
-    <div id="ichips" class="chips"></div>
     <div id="infos" class="infos"></div>
+  </section>
+
+  <!-- PAGE: the same useful-info cards grouped by category (the AI sees titles only) -->
+  <section id="page-infocats" class="page">
+    <div class="brand">🗂️ کاربردی‌ها بر اساس دسته <span class="badge" title="متن، عکس و فایل‌ها هرگز فرستاده نمی‌شوند">🔒 هوش مصنوعی فقط عنوان را می‌بیند</span></div>
+    <div class="row info-top">
+      <div class="searchbox"><span>🔍</span><input id="qc" type="search" placeholder="جستجو در دسته‌ها…" autocomplete="off" /></div>
+      <button id="icat-ai" title="فقط عنوان کارت‌ها فرستاده می‌شود">🤖 دسته‌بندی بدون‌دسته‌ها</button>
+    </div>
+    <div id="ichips" class="chips"></div>
+    <div id="icats"></div>
   </section>
 
   <!-- PAGE: browse (tree / timeline) -->
@@ -110,20 +144,12 @@
   <nav id="tabs">
     <button data-page="home" class="active"><span>🏠</span>خانه</button>
     <button data-page="info"><span>📎</span>کاربردی</button>
+    <button data-page="infocats"><span>🗂️</span>دسته‌ها</button>
     <button data-page="browse"><span>🌳</span>مرور</button>
     <button data-page="table"><span>📋</span>جدول</button>
     <button data-page="settings"><span>⚙️</span>تنظیمات</button>
   </nav>
 
-  <dialog id="login">
-    <form id="login-form">
-      <h3>ورود به دفترچه</h3>
-      <input id="username" placeholder="نام کاربری" autocomplete="username" dir="ltr" required />
-      <input id="password" type="password" placeholder="رمز عبور" autocomplete="current-password" dir="ltr" required />
-      <button class="primary">ورود</button>
-      <p id="login-msg" class="hint"></p>
-    </form>
-  </dialog>
 
   <dialog id="editor">
     <form method="dialog" id="edit-form">
@@ -164,11 +190,18 @@
           <label class="btn">🖼️ افزودن عکس <input type="file" id="info-file" accept="image/*" multiple hidden /></label>
           <button type="button" id="info-paste">📋 چسباندن عکس</button>
         </div>
-        <p class="hint">چند عکس را با هم انتخاب کنید، یا روی کامپیوتر با Ctrl+V بچسبانید. 🔒 متن و عکس‌ها هرگز به هوش مصنوعی نمی‌رسند؛ فقط عنوان برای دسته‌بندی.</p>
+        <p class="hint">چند عکس را با هم انتخاب کنید، یا روی کامپیوتر با Ctrl+V بچسبانید.</p>
       </div>
+      <div class="info-files">
+        <div id="info-filelist" class="filelist"></div>
+        <div class="row">
+          <label class="btn" id="info-addfile-l">📌 افزودن فایل <input type="file" id="info-addfile" multiple hidden /></label>
+          <span class="hint">هر نوع فایل، هر کدام تا ۵۰۰ مگابایت</span>
+        </div>
+      </div>
+      <p class="hint">🔒 متن، عکس‌ها و فایل‌ها هرگز به هوش مصنوعی نمی‌رسند؛ فقط عنوان، برای تب «دسته‌ها».</p>
       <div class="row">
         <button value="save" class="primary">ذخیره</button>
-        <button value="top" id="info-top-btn" formnovalidate>⬆️ اول فهرست</button>
         <button value="delete" id="info-del" class="danger" formnovalidate>حذف</button>
         <button value="cancel" formnovalidate>بستن</button>
       </div>

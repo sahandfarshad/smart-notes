@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyText, classifyInfoTitle, newNote, mergeNotes, listModels, testModel, encodeSyncToken, UNCATEGORIZED, DEFAULT_PROVIDERS } from './public/core.js';
+import { VERSION } from './public/version.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT_INTERNAL || process.env.PORT || 8080);
@@ -13,6 +14,9 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const APP_USER = process.env.APP_USER || 'admin';
 const APP_PASSWORD = process.env.APP_PASSWORD || '';
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const FILES_DIR = path.join(DATA_DIR, 'files'); // v4.6: files attached to useful-info cards (never sent to the AI)
+fs.mkdirSync(FILES_DIR, { recursive: true });
+const MAX_FILE = 500 * 1024 * 1024;
 
 // ---------------------------------------------------------------- database
 const db = new Database(path.join(DATA_DIR, 'notes.db'));
@@ -44,6 +48,8 @@ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_uid ON notes(uid)');
 const icols = db.prepare('PRAGMA table_info(infos)').all().map(c => c.name);
 if (!icols.includes('images')) { db.exec("ALTER TABLE infos ADD COLUMN images TEXT NOT NULL DEFAULT '[]'"); db.exec("UPDATE infos SET images=json_array(image) WHERE image<>''"); }
 if (!icols.includes('category')) db.exec("ALTER TABLE infos ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+if (!icols.includes('files')) db.exec("ALTER TABLE infos ADD COLUMN files TEXT NOT NULL DEFAULT '[]'");
+db.exec(`CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, type TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
 
 const getSetting = (k, def) => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? JSON.parse(r.value) : def; };
 const setSetting = (k, v) => db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v));
@@ -89,26 +95,42 @@ const withSavedKey = p => ({ ...cleanProvider(p || {}, getSetting('providers', [
 // ---- useful info (no AI access: these functions are never used by classify())
 const jsonArr = v => { if (Array.isArray(v)) return v; try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 const parseInfo = r => { if (!r) return r; const images = jsonArr(r.images); if (!images.length && r.image) images.push(r.image);
-  return { uid: r.uid, title: r.title, text: r.text, images, image: images[0] || '', category: r.category || '', ord: r.ord, deleted: r.deleted ? 1 : 0, created_at: r.created_at, updated_at: r.updated_at }; };
+  return { uid: r.uid, title: r.title, text: r.text, images, image: images[0] || '', files: jsonArr(r.files), category: r.category || '', ord: r.ord, deleted: r.deleted ? 1 : 0, created_at: r.created_at, updated_at: r.updated_at }; };
 const getInfo = uid => parseInfo(db.prepare('SELECT * FROM infos WHERE uid=?').get(uid));
 const allInfos = (withDeleted = false) => db.prepare(`SELECT * FROM infos ${withDeleted ? '' : 'WHERE deleted=0'} ORDER BY ord, created_at DESC`).all().map(parseInfo);
-const upsertInfo = db.prepare(`INSERT INTO infos(uid,title,text,image,images,category,ord,deleted,created_at,updated_at) VALUES(@uid,@title,@text,@image,@images,@category,@ord,@deleted,@created_at,@updated_at)
-  ON CONFLICT(uid) DO UPDATE SET title=excluded.title,text=excluded.text,image=excluded.image,images=excluded.images,category=excluded.category,ord=excluded.ord,deleted=excluded.deleted,created_at=excluded.created_at,updated_at=excluded.updated_at`);
+const upsertInfo = db.prepare(`INSERT INTO infos(uid,title,text,image,images,files,category,ord,deleted,created_at,updated_at) VALUES(@uid,@title,@text,@image,@images,@files,@category,@ord,@deleted,@created_at,@updated_at)
+  ON CONFLICT(uid) DO UPDATE SET title=excluded.title,text=excluded.text,image=excluded.image,images=excluded.images,files=excluded.files,category=excluded.category,ord=excluded.ord,deleted=excluded.deleted,created_at=excluded.created_at,updated_at=excluded.updated_at`);
 const IMG_OK = v => /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
 const MAX_IMAGES = 20;
 function saveInfo(i) {
   const now = new Date().toISOString();
-  let images;
+  let images; const old = i.uid ? getInfo(i.uid) : null;
   if (Array.isArray(i.images)) images = i.images;
   else { // sent by an older app that only knows one image: keep the other images if its one image is still the first
-    const old = i.uid ? getInfo(i.uid) : null; const one = s(i.image);
+    const one = s(i.image);
     images = old && old.images.length && (!one || old.images[0] === one) ? old.images : one ? [one] : [];
   }
   images = images.map(s).filter(IMG_OK).slice(0, MAX_IMAGES);
-  if (i.deleted) images = [];
-  upsertInfo.run({ uid: s(i.uid) || crypto.randomUUID(), title: s(i.title).slice(0, 300), text: s(i.text), image: images[0] || '', images: JSON.stringify(images),
+  // files: only metadata lives in the row; an older app that does not know "files" keeps the existing ones
+  let files = Array.isArray(i.files) ? i.files : old?.files || [];
+  files = files.filter(f => f && FILE_ID(f.id) && fileRow(f.id)).map(f => { const r = fileRow(f.id); return { id: r.id, name: r.name, size: r.size, type: r.type }; });
+  if (i.deleted) { images = []; files = []; }
+  upsertInfo.run({ uid: s(i.uid) || crypto.randomUUID(), title: s(i.title).slice(0, 300), text: s(i.text), image: images[0] || '', images: JSON.stringify(images), files: JSON.stringify(files),
     category: s(i.category).slice(0, 80), ord: Number(i.ord) || 0, deleted: i.deleted ? 1 : 0, created_at: s(i.created_at) || now, updated_at: s(i.updated_at) || now });
 }
+const FILE_ID = v => /^[A-Za-z0-9-]{8,64}$/.test(s(v));
+const fileRow = id => db.prepare('SELECT * FROM files WHERE id=?').get(id);
+/** remove files that no card uses any more (deleted card, removed from a card, or an upload whose card was never saved) */
+function collectFiles(minAgeMs = 0) {
+  const used = new Set(); for (const r of db.prepare('SELECT files FROM infos WHERE deleted=0').all()) for (const f of jsonArr(r.files)) used.add(f.id);
+  const limit = new Date(Date.now() - minAgeMs).toISOString();
+  for (const f of db.prepare('SELECT id, created_at FROM files').all()) {
+    if (used.has(f.id) || f.created_at > limit) continue;
+    try { fs.rmSync(path.join(FILES_DIR, f.id), { force: true }); } catch {}
+    db.prepare('DELETE FROM files WHERE id=?').run(f.id);
+  }
+}
+collectFiles(24 * 3600e3); setInterval(() => collectFiles(24 * 3600e3), 6 * 3600e3).unref();
 /** keep the newer version of each incoming info; returns nothing */
 const mergeInfosIn = list => { for (const i of list) { if (!i || !i.uid) continue; const c = db.prepare('SELECT updated_at FROM infos WHERE uid=?').get(i.uid); if (!c || s(i.updated_at) > s(c.updated_at)) saveInfo(i); } };
 
@@ -133,14 +155,14 @@ app.use('/api', (req, res, next) => { // CORS for the Android app
 
 const sessionToken = () => crypto.createHash('sha256').update(`smart-notes:${APP_USER}:${APP_PASSWORD}`).digest('hex');
 const same = (a, b) => { const h = x => crypto.createHash('sha256').update(String(x)).digest(); return crypto.timingSafeEqual(h(a), h(b)); };
-app.get('/api/info', (req, res) => res.json({ app: 'smart-notes', version: '4.5', auth: !!APP_PASSWORD }));
+app.get('/api/info', (req, res) => res.json({ app: 'smart-notes', version: VERSION, auth: !!APP_PASSWORD }));
 app.post('/api/login', (req, res) => {
   if (!APP_PASSWORD) return res.json({ token: '' });
   if (same(s(req.body?.username), APP_USER) && same(s(req.body?.password), APP_PASSWORD)) return res.json({ token: sessionToken() });
   res.status(401).json({ error: 'نام کاربری یا رمز اشتباه است' });
 });
 app.use('/api', (req, res, next) => {
-  const t = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const t = (req.headers.authorization || '').replace(/^Bearer /, '') || (req.method === 'GET' && req.path.startsWith('/files/') ? s(req.query.t) : '');
   req.viaSync = !!t && same(t, getSetting('syncKey'));
   if (req.viaSync || !APP_PASSWORD || (t && same(t, sessionToken()))) return next();
   res.status(401).json({ error: 'auth' });
@@ -171,6 +193,7 @@ app.put('/api/infos/:uid', (req, res) => {
   const b = req.body || {}; const old = getInfo(req.params.uid);
   if (b.image && !IMG_OK(s(b.image))) return res.status(400).json({ error: 'فرمت عکس پشتیبانی نمی‌شود' });
   saveInfo({ ...(old || {}), ...b, uid: req.params.uid, created_at: old?.created_at, updated_at: new Date().toISOString() });
+  if (Array.isArray(b.files)) collectFiles(3600e3);
   res.json(getInfo(req.params.uid));
 });
 // AI category for a card: ONLY the title (and the existing category names) is sent, never the text or the images
@@ -189,8 +212,33 @@ app.post('/api/infos/suggest', async (req, res) => { // for a card that is not s
   catch (e) { res.status(502).json({ error: String(e.message || e) }); }
 });
 app.delete('/api/infos/:uid', (req, res) => {
-  const i = getInfo(req.params.uid); if (i) saveInfo({ ...i, deleted: 1, images: [], updated_at: new Date().toISOString() });
+  const i = getInfo(req.params.uid); if (i) { saveInfo({ ...i, deleted: 1, images: [], files: [], updated_at: new Date().toISOString() }); collectFiles(3600e3); }
   res.json({ ok: true });
+});
+// ---- files on cards (v4.6): any type, up to 500 MB, streamed to disk, never read by the AI
+app.put('/api/files/:id', (req, res) => {
+  const id = req.params.id; if (!FILE_ID(id)) return res.status(400).json({ error: 'bad id' });
+  if (Number(req.headers['content-length'] || 0) > MAX_FILE) return res.status(413).json({ error: 'حداکثر حجم فایل ۵۰۰ مگابایت است' });
+  const name = s(req.query.name).replace(/[\\/\0]/g, '_').slice(0, 200) || 'file', type = s(req.query.type).slice(0, 120);
+  const tmp = path.join(FILES_DIR, id + '.part'); const out = fs.createWriteStream(tmp); let size = 0, failed = false;
+  const fail = (code, msg) => { if (failed) return; failed = true; out.destroy(); fs.rmSync(tmp, { force: true }); if (!res.headersSent) res.status(code).json({ error: msg }); };
+  req.on('data', c => { size += c.length; if (size > MAX_FILE) { fail(413, 'حداکثر حجم فایل ۵۰۰ مگابایت است'); req.destroy(); } });
+  req.on('aborted', () => fail(400, 'aborted'));
+  out.on('error', e => fail(500, String(e.message)));
+  out.on('finish', () => {
+    if (failed) return;
+    fs.renameSync(tmp, path.join(FILES_DIR, id));
+    db.prepare('INSERT INTO files(id,name,size,type,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,size=excluded.size,type=excluded.type')
+      .run(id, name, size, type, new Date().toISOString());
+    res.json({ id, name, size, type });
+  });
+  req.pipe(out);
+});
+app.get('/api/files/:id', (req, res) => {
+  const f = FILE_ID(req.params.id) && fileRow(req.params.id); if (!f) return res.status(404).json({ error: 'not found' });
+  res.setHeader('Content-Disposition', `${req.query.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Content-Type', f.type || 'application/octet-stream');
+  res.sendFile(path.join(FILES_DIR, f.id));
 });
 
 // ---- sync (Android app, with the sync token): notes by uid, newest updated_at wins (deletes are tombstones), AI settings newest wins
@@ -257,7 +305,7 @@ app.post('/api/import', (req, res) => {
       const infos = b.infos.filter(i => i && i.uid);
       if (b.mode === 'replace') {
         const keep = new Set(infos.map(i => i.uid));
-        for (const i of allInfos()) if (!keep.has(i.uid)) saveInfo({ ...i, deleted: 1, images: [], updated_at: now });
+        for (const i of allInfos()) if (!keep.has(i.uid)) saveInfo({ ...i, deleted: 1, images: [], files: [], updated_at: now });
         infos.forEach(i => saveInfo({ ...i, updated_at: now }));
       } else mergeInfosIn(infos);
     }

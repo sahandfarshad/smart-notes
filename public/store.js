@@ -41,7 +41,23 @@ export class RemoteStore {
   removeInfo(uid) { return this.api('/infos/' + encodeURIComponent(uid), { method: 'DELETE' }); }
   classifyInfo(uid) { return this.api('/infos/' + encodeURIComponent(uid) + '/classify', { method: 'POST' }); } // server sends only the title to the AI
   suggestInfoCategory(title) { return this.api('/infos/suggest', { method: 'POST', body: { title } }).then(r => r.category); }
+  // files on cards (v4.6): streamed to the server with upload progress
+  uploadFile(file, onProgress) { return xhrUpload('/api/files/' + uuid() + '?name=' + encodeURIComponent(file.name) + '&type=' + encodeURIComponent(file.type || ''), this.token, file, onProgress, () => this.onAuth()); }
+  async fileUrl(f, inline) { return '/api/files/' + encodeURIComponent(f.id) + '?t=' + encodeURIComponent(this.token) + (inline ? '&inline=1' : ''); }
   regenerateSyncToken() { return this.api('/sync/token/regenerate', { method: 'POST' }); }
+}
+
+function xhrUpload(url, token, file, onProgress, onAuth) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest(); x.open('PUT', url);
+    if (token) x.setRequestHeader('Authorization', 'Bearer ' + token);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {}
+      if (x.status === 401) { onAuth?.(); return reject(new Error('auth')); }
+      x.status < 300 ? resolve(d) : reject(new Error(d.error || 'آپلود ناموفق بود (' + x.status + ')')); };
+    x.onerror = () => reject(new Error('اتصال قطع شد')); x.send(file);
+  });
 }
 
 // server replies must be JSON; an HTML page means a wrong address or an old server version
@@ -108,6 +124,9 @@ export class LocalStore {
   infoCategories() { return [...new Set(this.infoCache.filter(i => !i.deleted).map(i => i.category).filter(Boolean))]; }
   // only the title goes to the AI
   async suggestInfoCategory(title) { return classifyInfoTitle(await this.provider(), title, this.infoCategories()); }
+  // files live on the server: the app can open them once it is connected; uploading from the app comes in the app update
+  async uploadFile() { throw new Error('آپلود فایل فعلاً فقط از پنل وب'); }
+  async fileUrl(f, inline) { const s = await this.server(); return s ? s.url + '/api/files/' + encodeURIComponent(f.id) + '?t=' + encodeURIComponent(s.key) + (inline ? '&inline=1' : '') : ''; }
   async classifyInfo(uid) {
     const i = this.infoCache.find(x => x.uid === uid); if (!i) throw new Error('not found');
     return this.saveInfo({ ...i, category: await this.suggestInfoCategory(i.title) });
