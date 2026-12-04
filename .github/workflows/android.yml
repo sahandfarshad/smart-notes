@@ -17,6 +17,8 @@ permissions:
 
 jobs:
   apk:
+    # a commit with [web-only] in its message updates only the web panel (Docker image); run this workflow by hand to build the APK later
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[web-only]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -188,32 +188,48 @@ async function save() {
 $('#save').onclick = save;
 $('#raw').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); });
 
-// ------------------------------------------------------------ useful info: everyday links, texts and images (the AI never sees these)
-let infos = [];
+// ------------------------------------------------------------ useful info: everyday links, texts and images
+// The AI never sees a card's text or images. Only the title is sent, to suggest a category (v4.5).
+let infos = [], icat = null;
+const imgsOf = i => (Array.isArray(i.images) && i.images.length ? i.images : i.image ? [i.image] : []);
 async function reloadInfos() {
   try { infos = (await store.infos()).sort((a, b) => (a.ord || 0) - (b.ord || 0) || String(b.created_at).localeCompare(String(a.created_at))); }
   catch (e) { if (e.message !== 'auth') toast('خطا: ' + e.message); }
   if (page === 'info') renderInfos();
 }
 const firstUrl = t => (String(t || '').match(/https?:\/\/[^\s<>"']+/) || [])[0];
+const NO_CAT = '__none';
+const infoCats = () => [...new Set(infos.map(i => i.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fa'));
 function renderInfos() {
   const q = normalize($('#qi').value);
-  const list = q ? infos.filter(i => q.split(' ').every(w => normalize(i.title + ' ' + i.text).includes(w))) : infos;
+  let list = q ? infos.filter(i => q.split(' ').every(w => normalize(i.title + ' ' + i.text + ' ' + (i.category || '')).includes(w))) : infos;
+  const cats = infoCats(), none = list.filter(i => !i.category).length;
+  if (icat && icat !== NO_CAT && !cats.includes(icat)) icat = null;
+  $('#ichips').innerHTML = infos.length && (cats.length || none) ? `<button data-ic="" class="${!icat ? 'active' : ''}">همه (${faNum(list.length)})</button>` +
+    cats.map(c => { const n = list.filter(i => i.category === c).length; return n ? `<button data-ic="${esc(c)}" class="${icat === c ? 'active' : ''}">${esc(c)} (${faNum(n)})</button>` : ''; }).join('') +
+    (none && cats.length ? `<button data-ic="${NO_CAT}" class="${icat === NO_CAT ? 'active' : ''}">بدون دسته (${faNum(none)})</button>` : '') +
+    (none && infos.some(i => !i.category && i.title) ? `<button data-ic-ai="1" title="فقط عنوان‌ها برای هوش مصنوعی فرستاده می‌شوند">🤖 دسته‌بندی کارت‌های بدون دسته</button>` : '') : '';
+  $$('#ichips [data-ic]').forEach(b => b.onclick = () => { icat = b.dataset.ic || null; renderInfos(); });
+  const aiBtn = $('#ichips [data-ic-ai]'); if (aiBtn) aiBtn.onclick = () => classifyInfos(infos.filter(i => !i.category && i.title), aiBtn);
+  if (icat) list = list.filter(i => (icat === NO_CAT ? !i.category : i.category === icat));
   $('#infos').innerHTML = list.map(i => {
-    const url = firstUrl(i.text);
+    const url = firstUrl(i.text), imgs = imgsOf(i);
+    const media = imgs.length
+      ? `<div class="imedia" data-act="view"><img src="${esc(imgs[0])}" alt="" loading="lazy" />${imgs.length > 1 ? `<span class="icount">🖼️ ${faNum(imgs.length)}</span>` : ''}</div>`
+      : `<div class="imedia itextbox" data-act="${i.text ? 'copy' : 'edit'}" title="${i.text ? 'برای کپی بزنید' : ''}"><div>${i.text ? esc(i.text) : '📝'}</div></div>`;
     return `<div class="icard" data-uid="${esc(i.uid)}">
-      ${i.image ? `<img class="ithumb" src="${esc(i.image)}" alt="" data-act="view" loading="lazy" />` : ''}
-      <div class="ibody" data-act="${i.text ? 'copy' : i.image ? 'view' : 'edit'}" title="${i.text ? 'برای کپی بزنید' : ''}">
-        ${i.title ? `<div class="ititle">${esc(i.title)}</div>` : ''}
-        ${i.text ? `<div class="itext">${esc(i.text)}</div>` : ''}
+      ${media}
+      <div class="ibody" data-act="${imgs.length && !i.text ? 'view' : i.text ? 'copy' : 'edit'}">
+        <div class="ititle">${esc(i.title || (i.text ? i.text.split('\n')[0] : 'بدون عنوان'))}</div>
+        <div class="imeta">${i.category ? `<span class="icat">${esc(i.category)}</span>` : ''}${imgs.length && i.text ? `<span class="itext">${esc(i.text)}</span>` : ''}</div>
       </div>
       <div class="iacts">
         ${i.text ? '<button data-act="copy" class="primary">📋 کپی</button>' : ''}
-        ${url ? `<button data-act="open">🔗 باز کردن</button>` : ''}
-        ${i.image ? '<button data-act="img">🖼️ کپی عکس</button>' : ''}
+        ${url ? '<button data-act="open">🔗 باز</button>' : ''}
+        ${imgs.length ? `<button data-act="${imgs.length > 1 ? 'view' : 'img'}">🖼️ ${imgs.length > 1 ? 'عکس‌ها' : 'کپی عکس'}</button>` : ''}
         <span class="grow"></span><button data-act="edit" title="ویرایش">✏️</button>
       </div></div>`;
-  }).join('') || `<p class="hint">${infos.length ? 'چیزی پیدا نشد.' : 'چیزهایی که هر روز لازم دارید (لینک، شماره کارت، آدرس، عکس کارت ملی…) را اینجا بگذارید تا با یک لمس کپی شوند. 🔒 این بخش هیچ‌وقت برای هوش مصنوعی فرستاده نمی‌شود.'}</p>`;
+  }).join('') || `<p class="hint">${infos.length ? 'چیزی پیدا نشد.' : 'چیزهایی که هر روز لازم دارید (لینک، شماره کارت، آدرس، عکس کارت ملی…) را اینجا بگذارید تا با یک لمس کپی شوند. 🔒 متن و عکس‌ها هیچ‌وقت برای هوش مصنوعی فرستاده نمی‌شوند؛ فقط عنوان، برای دسته‌بندی.'}</p>`;
   $$('#infos [data-act]').forEach(el => el.onclick = async e => {
     e.stopPropagation();
     const i = infos.find(x => x.uid === el.closest('.icard').dataset.uid); if (!i) return;
@@ -221,11 +237,21 @@ function renderInfos() {
     if (act === 'copy') toast(await copyText(i.text) ? '✅ کپی شد' + (i.title ? ': ' + i.title : '') : 'کپی نشد');
     else if (act === 'open') window.open(firstUrl(i.text), '_blank', 'noopener');
     else if (act === 'view') openInfoView(i);
-    else if (act === 'img') copyImage(i);
+    else if (act === 'img') copyImage(i, imgsOf(i)[0], 0);
     else if (act === 'edit') openInfoEditor(i);
   });
 }
 $('#qi').addEventListener('input', renderInfos);
+async function classifyInfos(list, btn) {
+  if (!list.length) return;
+  if (btn) btn.disabled = true; let ok = 0, err = '';
+  for (const i of list) {
+    if (btn) btn.textContent = `🤖 ${faNum(ok + 1)} از ${faNum(list.length)}…`;
+    try { await store.classifyInfo(i.uid); ok++; } catch (e) { err = e.message; break; }
+  }
+  toast(err ? '❌ ' + aiErr(err) : `✅ ${faNum(ok)} کارت دسته‌بندی شد`);
+  await reloadInfos(); autoSync();
+}
 
 // images are shrunk on the device before saving (max 1800px, JPEG) so sync stays light
 function shrinkImage(file) {
@@ -247,72 +273,101 @@ async function pngBlob(d) {
   const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
   return new Promise(r => c.toBlob(r, 'image/png'));
 }
-const fileName = i => (i.title || 'image').replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40) + '.jpg';
-async function shareImage(i) {
+const fileName = (i, n) => (i.title || 'image').replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40) + (n ? '-' + (n + 1) : '') + '.jpg';
+async function shareImage(i, d, n) {
   if (isApp) {
     try {
       const name = 'info-' + Date.now() + '.jpg';
-      const r = await native('Filesystem', 'writeFile', { path: name, data: i.image.split(',')[1], directory: 'CACHE' });
+      const r = await native('Filesystem', 'writeFile', { path: name, data: d.split(',')[1], directory: 'CACHE' });
       await native('Share', 'share', { title: i.title || '', files: [r.uri] });
     } catch (e) { if (!/cancel/i.test(String(e?.message || e))) toast('اشتراک ممکن نشد'); }
     return;
   }
-  try { const f = new File([await dataUrlToBlob(i.image)], fileName(i), { type: 'image/jpeg' }); if (navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f], title: i.title || '' }); } catch {}
-  const a = document.createElement('a'); a.href = i.image; a.download = fileName(i); a.click(); toast('⬇️ عکس دانلود شد');
+  try { const f = new File([await dataUrlToBlob(d)], fileName(i, n), { type: 'image/jpeg' }); if (navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f], title: i.title || '' }); } catch {}
+  const a = document.createElement('a'); a.href = d; a.download = fileName(i, n); a.click(); toast('⬇️ عکس دانلود شد');
 }
-async function copyImage(i) {
+async function copyImage(i, d, n) {
   try {
     if (navigator.clipboard?.write && window.ClipboardItem && window.isSecureContext) {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(i.image) })]); return toast('✅ عکس کپی شد؛ هر جا خواستید Paste کنید');
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(d) })]); return toast('✅ عکس کپی شد؛ هر جا خواستید Paste کنید');
     }
   } catch {}
-  shareImage(i); // no image clipboard here (http or Android WebView): share sheet / download instead
+  shareImage(i, d, n); // no image clipboard here (http or Android WebView): share sheet / download instead
 }
 let viewing = null;
-function openInfoView(i) { viewing = i; $('#iv-title').textContent = i.title || ''; $('#iv-img').src = i.image; $('#info-view').showModal(); }
+function openInfoView(i) {
+  viewing = i; const imgs = imgsOf(i);
+  $('#iv-title').textContent = i.title || '';
+  $('#iv-body').innerHTML = (i.text ? `<div class="ivtext" dir="auto">${esc(i.text)}</div><div class="row"><button type="button" data-iv="copytext" class="primary">📋 کپی متن</button>${firstUrl(i.text) ? '<button type="button" data-iv="open">🔗 باز کردن</button>' : ''}</div>` : '') +
+    imgs.map((d, n) => `<figure class="ivimg"><img src="${esc(d)}" alt="" /><div class="row">${imgs.length > 1 ? `<span class="hint">${faNum(n + 1)} از ${faNum(imgs.length)}</span>` : ''}<button type="button" data-iv="copy" data-n="${n}">📋 کپی عکس</button><button type="button" data-iv="share" data-n="${n}">📤 اشتراک / ذخیره</button></div></figure>`).join('');
+  $$('#iv-body [data-iv]').forEach(b => b.onclick = async e => {
+    e.preventDefault(); const n = Number(b.dataset.n || 0), d = imgs[n];
+    if (b.dataset.iv === 'copytext') toast(await copyText(i.text) ? '✅ کپی شد' : 'کپی نشد');
+    else if (b.dataset.iv === 'open') window.open(firstUrl(i.text), '_blank', 'noopener');
+    else if (b.dataset.iv === 'copy') copyImage(i, d, n); else shareImage(i, d, n);
+  });
+  $('#info-view').showModal();
+}
 $('#info-view').addEventListener('close', () => {
   const a = $('#info-view').returnValue, i = viewing; viewing = null; $('#info-view').returnValue = '';
-  if (!i) return; if (a === 'copy') copyImage(i); else if (a === 'share') shareImage(i);
+  if (i && a === 'edit') openInfoEditor(i);
 });
 
-let infoEditing = null, infoImage = '';
-function setInfoImage(d) { infoImage = d || ''; const p = $('#info-preview'); p.hidden = !infoImage; p.src = infoImage; $('#info-rmimg').hidden = !infoImage; }
+let infoEditing = null, infoImages = [];
+function renderGallery() {
+  $('#info-gallery').innerHTML = infoImages.map((d, n) => `<div class="gthumb"><img src="${esc(d)}" alt="" /><button type="button" data-rm="${n}" class="danger" title="حذف عکس">✕</button>${n ? `<button type="button" data-first="${n}" class="gfirst" title="عکس اول کارت">⭐</button>` : ''}</div>`).join('');
+  $$('#info-gallery [data-rm]').forEach(b => b.onclick = e => { e.preventDefault(); infoImages.splice(Number(b.dataset.rm), 1); renderGallery(); });
+  $$('#info-gallery [data-first]').forEach(b => b.onclick = e => { e.preventDefault(); const [d] = infoImages.splice(Number(b.dataset.first), 1); infoImages.unshift(d); renderGallery(); });
+}
 function openInfoEditor(i) {
   infoEditing = i || { uid: uuid() }; const f = $('#info-form');
   $('#info-head').textContent = i ? 'ویرایش' : 'افزودن به اطلاعات کاربردی';
-  f.title.value = i?.title || ''; f.text.value = i?.text || ''; setInfoImage(i?.image);
+  f.title.value = i?.title || ''; f.text.value = i?.text || ''; f.category.value = i?.category || (icat && icat !== NO_CAT ? icat : '');
+  $('#info-cats').innerHTML = infoCats().map(c => `<option value="${esc(c)}"></option>`).join('');
+  infoImages = i ? [...imgsOf(i)] : []; renderGallery();
   $('#info-del').hidden = !i; $('#info-top-btn').hidden = !i;
   $('#info-editor').returnValue = ''; $('#info-editor').showModal();
   if (!i) setTimeout(() => f.title.focus(), 50);
 }
 $('#info-add').onclick = () => openInfoEditor(null);
-async function takeImage(file) {
-  if (!file || !file.type.startsWith('image/')) return false;
-  try { setInfoImage(await shrinkImage(file)); return true; } catch (e) { toast('❌ ' + e.message); return true; }
+async function takeImages(files) {
+  files = [...files].filter(f => f && f.type.startsWith('image/')); if (!files.length) return false;
+  for (const f of files) { try { infoImages.push(await shrinkImage(f)); } catch (e) { toast('❌ ' + e.message); } }
+  if (infoImages.length > 20) { infoImages = infoImages.slice(0, 20); toast('حداکثر ۲۰ عکس در هر کارت'); }
+  renderGallery(); return true;
 }
-$('#info-file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; await takeImage(f); };
+$('#info-file').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; await takeImages(fs); };
 $('#info-editor').addEventListener('paste', async e => {
-  const f = [...(e.clipboardData?.items || [])].find(x => x.type.startsWith('image/'))?.getAsFile();
-  if (f) { e.preventDefault(); await takeImage(f); }
+  const fs = [...(e.clipboardData?.items || [])].filter(x => x.type.startsWith('image/')).map(x => x.getAsFile());
+  if (fs.length) { e.preventDefault(); await takeImages(fs); }
 });
 // buttons that keep the dialog open
 $('#info-paste').onclick = async e => {
   e.preventDefault();
   try {
-    for (const it of await navigator.clipboard.read()) { const t = it.types.find(x => x.startsWith('image/')); if (t) { await takeImage(new File([await it.getType(t)], 'p', { type: t })); return; } }
+    const got = [];
+    for (const it of await navigator.clipboard.read()) { const t = it.types.find(x => x.startsWith('image/')); if (t) got.push(new File([await it.getType(t)], 'p', { type: t })); }
+    if (got.length) return void await takeImages(got);
     toast('عکسی در کلیپ‌بورد نیست');
-  } catch { toast('اینجا چسباندن مستقیم ممکن نیست؛ «انتخاب عکس» را بزنید' + (isApp ? '' : ' یا Ctrl+V')); }
+  } catch { toast('اینجا چسباندن مستقیم ممکن نیست؛ «افزودن عکس» را بزنید' + (isApp ? '' : ' یا Ctrl+V')); }
 };
-$('#info-rmimg').onclick = e => { e.preventDefault(); setInfoImage(''); };
+$('#info-suggest').onclick = async e => {
+  e.preventDefault(); const f = $('#info-form'), b = e.currentTarget, title = f.title.value.trim();
+  if (!title) return toast('اول عنوان را بنویسید؛ فقط عنوان برای هوش مصنوعی فرستاده می‌شود');
+  b.disabled = true; b.textContent = '…';
+  try { f.category.value = await store.suggestInfoCategory(title); } catch (err) { toast('❌ ' + aiErr(err.message)); }
+  finally { b.disabled = false; b.textContent = '🤖 پیشنهاد'; }
+};
 $('#info-editor').addEventListener('close', async () => {
   const a = $('#info-editor').returnValue, f = $('#info-form'), i = infoEditing; infoEditing = null;
   if (!i || !a || a === 'cancel') return;
   try {
     const minOrd = Math.min(0, ...infos.map(x => x.ord || 0));
     if (a === 'save') {
-      const item = { uid: i.uid, title: f.title.value.trim(), text: f.text.value.trim(), image: infoImage, ord: i.ord ?? minOrd - 1 };
-      if (!item.title && !item.text && !item.image) return toast('چیزی برای ذخیره نیست');
+      const item = { uid: i.uid, title: f.title.value.trim(), text: f.text.value.trim(), category: f.category.value.trim(), images: infoImages, image: infoImages[0] || '', ord: i.ord ?? minOrd - 1 };
+      if (!item.title && !item.text && !item.images.length) return toast('چیزی برای ذخیره نیست');
       await store.saveInfo(item); toast('✅ ذخیره شد');
+      if (!item.category && item.title) { await reloadInfos(); return classifyInfos([item]); } // AI gets the title only
     } else if (a === 'top') { await store.saveInfo({ ...i, ord: minOrd - 1 }); toast('⬆️ اول فهرست شد'); }
     else if (a === 'delete') { if (!confirm('حذف شود؟')) return; await store.removeInfo(i.uid); toast('حذف شد'); }
     await reloadInfos(); autoSync();
@@ -398,7 +453,7 @@ async function loadSettings() {
   // key saved but no cards yet -> fetch the list automatically
   settings.providers.filter(p => p.hasKey && !modelState[p.id]).forEach(p => fetchModels(p));
   $('#logout').hidden = !settings.auth;
-  $('#version').textContent = (isApp ? 'اپ اندروید' : 'پنل وب') + ' · Smart Notes v4.4';
+  $('#version').textContent = (isApp ? 'اپ اندروید' : 'پنل وب') + ' · Smart Notes v4.5';
   if (!isApp) {
     $('#server-web').hidden = false;
     fetch('/api/info').then(r => r.json()).then(i => $('#version').textContent = 'پنل وب · Smart Notes v' + i.version).catch(() => {});

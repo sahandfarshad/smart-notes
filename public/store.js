@@ -1,7 +1,7 @@
 // Data layer. Same UI talks to either:
 //  - RemoteStore: the web panel served by your server (/api)
 //  - LocalStore : the Android app (offline, IndexedDB on the phone, AI called from the phone, optional sync with the server)
-import { classifyText, listModels, testModel, uuid, newNote, mergeNotes, decodeSyncToken, DEFAULT_PROVIDERS } from './core.js';
+import { classifyText, classifyInfoTitle, listModels, testModel, uuid, newNote, mergeNotes, decodeSyncToken, DEFAULT_PROVIDERS } from './core.js';
 
 // ---------------------------------------------------------------- remote (web panel)
 export class RemoteStore {
@@ -39,6 +39,8 @@ export class RemoteStore {
   infos() { return this.api('/infos'); }
   saveInfo(i) { return this.api('/infos/' + encodeURIComponent(i.uid), { method: 'PUT', body: i }); }
   removeInfo(uid) { return this.api('/infos/' + encodeURIComponent(uid), { method: 'DELETE' }); }
+  classifyInfo(uid) { return this.api('/infos/' + encodeURIComponent(uid) + '/classify', { method: 'POST' }); } // server sends only the title to the AI
+  suggestInfoCategory(title) { return this.api('/infos/suggest', { method: 'POST', body: { title } }).then(r => r.category); }
   regenerateSyncToken() { return this.api('/sync/token/regenerate', { method: 'POST' }); }
 }
 
@@ -102,7 +104,14 @@ export class LocalStore {
     const old = this.infoCache.find(x => x.uid === i.uid); const now = new Date().toISOString();
     return this.putInfo({ ...(old || {}), ...i, created_at: old?.created_at || now, updated_at: now });
   }
-  async removeInfo(uid) { const i = this.infoCache.find(x => x.uid === uid); if (i) await this.saveInfo({ ...i, deleted: 1, image: '' }); }
+  async removeInfo(uid) { const i = this.infoCache.find(x => x.uid === uid); if (i) await this.saveInfo({ ...i, deleted: 1, image: '', images: [] }); }
+  infoCategories() { return [...new Set(this.infoCache.filter(i => !i.deleted).map(i => i.category).filter(Boolean))]; }
+  // only the title goes to the AI
+  async suggestInfoCategory(title) { return classifyInfoTitle(await this.provider(), title, this.infoCategories()); }
+  async classifyInfo(uid) {
+    const i = this.infoCache.find(x => x.uid === uid); if (!i) throw new Error('not found');
+    return this.saveInfo({ ...i, category: await this.suggestInfoCategory(i.title) });
+  }
   async mergeInfos(list) { for (const i of list || []) { if (!i?.uid) continue; const c = this.infoCache.find(x => x.uid === i.uid); if (!c || String(i.updated_at) > String(c.updated_at)) await this.putInfo(i); } }
 
   async getAi() {
@@ -152,7 +161,7 @@ export class LocalStore {
       const infos = data.infos.filter(i => i && i.uid);
       if (mode === 'replace') {
         const keep = new Set(infos.map(i => i.uid));
-        for (const i of this.infoCache) if (!keep.has(i.uid) && !i.deleted) await this.putInfo({ ...i, deleted: 1, image: '', updated_at: now });
+        for (const i of this.infoCache) if (!keep.has(i.uid) && !i.deleted) await this.putInfo({ ...i, deleted: 1, image: '', images: [], updated_at: now });
         for (const i of infos) await this.putInfo({ ...i, updated_at: now });
       } else await this.mergeInfos(infos);
     }

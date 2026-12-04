@@ -94,6 +94,12 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.5 – useful info: several images, categories, same-size cards
+- A card can hold up to 20 images together with its text; tap the picture to see, copy or share each one.
+- Categories for cards with chips on top. The AI suggests a category **from the title only** (endpoint `POST /api/infos/:uid/classify`); the text and images are never sent.
+- Every card has the same size, so a long list stays easy to scan.
+- Released to the web panel first (APK build skipped with `[web-only]` in the commit message).
+
 ## v4.4 – new icon
 - New app icon (note page + AI sparkle). `icon.svg` and `icon.png` (512px) at the repo root; Android icons in `assets/`.
 

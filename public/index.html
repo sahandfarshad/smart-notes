@@ -28,11 +28,12 @@
 
   <!-- PAGE: useful info (links, texts, images for everyday use; the AI never sees this) -->
   <section id="page-info" class="page">
-    <div class="brand">📎 اطلاعات کاربردی <span class="badge" title="این بخش جدا ذخیره می‌شود و هیچ‌وقت برای هوش مصنوعی فرستاده نمی‌شود">🔒 بدون دسترسی هوش مصنوعی</span></div>
+    <div class="brand">📎 اطلاعات کاربردی <span class="badge" title="متن و عکس‌ها هیچ‌وقت برای هوش مصنوعی فرستاده نمی‌شوند؛ فقط عنوان کارت برای دسته‌بندی">🔒 هوش مصنوعی فقط عنوان را می‌بیند</span></div>
     <div class="row info-top">
       <div class="searchbox"><span>🔍</span><input id="qi" type="search" placeholder="جستجو در اطلاعات کاربردی…" autocomplete="off" /></div>
       <button id="info-add" class="primary">➕ افزودن</button>
     </div>
+    <div id="ichips" class="chips"></div>
     <div id="infos" class="infos"></div>
   </section>
 
@@ -151,15 +152,19 @@
     <form method="dialog" id="info-form">
       <h3 id="info-head">افزودن</h3>
       <label>عنوان<input name="title" placeholder="مثلاً: شماره کارت، لینک جلسه، آدرس محل کار" /></label>
+      <label>دسته
+        <div class="row nowrap"><input name="category" list="info-cats" placeholder="خالی بماند تا هوش مصنوعی از روی عنوان پیشنهاد بدهد" />
+        <button type="button" id="info-suggest" title="فقط عنوان برای هوش مصنوعی فرستاده می‌شود">🤖 پیشنهاد</button></div>
+      </label>
+      <datalist id="info-cats"></datalist>
       <label>متن یا لینک (با یک لمس کپی می‌شود)<textarea name="text" rows="3" dir="auto"></textarea></label>
       <div class="info-img">
-        <img id="info-preview" alt="" hidden />
+        <div id="info-gallery" class="igallery"></div>
         <div class="row">
-          <label class="btn">🖼️ انتخاب عکس <input type="file" id="info-file" accept="image/*" hidden /></label>
+          <label class="btn">🖼️ افزودن عکس <input type="file" id="info-file" accept="image/*" multiple hidden /></label>
           <button type="button" id="info-paste">📋 چسباندن عکس</button>
-          <button type="button" id="info-rmimg" class="danger" hidden>حذف عکس</button>
         </div>
-        <p class="hint">روی کامپیوتر می‌توانید عکس را با Ctrl+V هم اینجا بچسبانید.</p>
+        <p class="hint">چند عکس را با هم انتخاب کنید، یا روی کامپیوتر با Ctrl+V بچسبانید. 🔒 متن و عکس‌ها هرگز به هوش مصنوعی نمی‌رسند؛ فقط عنوان برای دسته‌بندی.</p>
       </div>
       <div class="row">
         <button value="save" class="primary">ذخیره</button>
@@ -172,10 +177,9 @@
   <dialog id="info-view">
     <form method="dialog">
       <h3 id="iv-title"></h3>
-      <img id="iv-img" alt="" />
+      <div id="iv-body"></div>
       <div class="row">
-        <button value="copy" class="primary">📋 کپی عکس</button>
-        <button value="share">📤 اشتراک / ذخیره</button>
+        <button value="edit">✏️ ویرایش</button>
         <button value="close">بستن</button>
       </div>
     </form>

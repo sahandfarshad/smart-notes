@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classifyText, newNote, mergeNotes, listModels, testModel, encodeSyncToken, UNCATEGORIZED, DEFAULT_PROVIDERS } from './public/core.js';
+import { classifyText, classifyInfoTitle, newNote, mergeNotes, listModels, testModel, encodeSyncToken, UNCATEGORIZED, DEFAULT_PROVIDERS } from './public/core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT_INTERNAL || process.env.PORT || 8080);
@@ -40,6 +40,10 @@ if (!cols.includes('deleted')) db.exec('ALTER TABLE notes ADD COLUMN deleted INT
 if (!cols.includes('pinned')) db.exec('ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
 for (const r of db.prepare('SELECT id FROM notes WHERE uid IS NULL').all()) db.prepare('UPDATE notes SET uid=? WHERE id=?').run(crypto.randomUUID(), r.id);
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_uid ON notes(uid)');
+// v4.5: several images per info card + a category (the AI only ever sees the card's title)
+const icols = db.prepare('PRAGMA table_info(infos)').all().map(c => c.name);
+if (!icols.includes('images')) { db.exec("ALTER TABLE infos ADD COLUMN images TEXT NOT NULL DEFAULT '[]'"); db.exec("UPDATE infos SET images=json_array(image) WHERE image<>''"); }
+if (!icols.includes('category')) db.exec("ALTER TABLE infos ADD COLUMN category TEXT NOT NULL DEFAULT ''");
 
 const getSetting = (k, def) => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? JSON.parse(r.value) : def; };
 const setSetting = (k, v) => db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v));
@@ -83,16 +87,27 @@ function setAi(ai, keepOldKeys = false) {
 const withSavedKey = p => ({ ...cleanProvider(p || {}, getSetting('providers', []).find(o => o.id === p?.id)) });
 
 // ---- useful info (no AI access: these functions are never used by classify())
-const parseInfo = r => r && ({ uid: r.uid, title: r.title, text: r.text, image: r.image, ord: r.ord, deleted: r.deleted ? 1 : 0, created_at: r.created_at, updated_at: r.updated_at });
+const jsonArr = v => { if (Array.isArray(v)) return v; try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+const parseInfo = r => { if (!r) return r; const images = jsonArr(r.images); if (!images.length && r.image) images.push(r.image);
+  return { uid: r.uid, title: r.title, text: r.text, images, image: images[0] || '', category: r.category || '', ord: r.ord, deleted: r.deleted ? 1 : 0, created_at: r.created_at, updated_at: r.updated_at }; };
 const getInfo = uid => parseInfo(db.prepare('SELECT * FROM infos WHERE uid=?').get(uid));
 const allInfos = (withDeleted = false) => db.prepare(`SELECT * FROM infos ${withDeleted ? '' : 'WHERE deleted=0'} ORDER BY ord, created_at DESC`).all().map(parseInfo);
-const upsertInfo = db.prepare(`INSERT INTO infos(uid,title,text,image,ord,deleted,created_at,updated_at) VALUES(@uid,@title,@text,@image,@ord,@deleted,@created_at,@updated_at)
-  ON CONFLICT(uid) DO UPDATE SET title=excluded.title,text=excluded.text,image=excluded.image,ord=excluded.ord,deleted=excluded.deleted,created_at=excluded.created_at,updated_at=excluded.updated_at`);
+const upsertInfo = db.prepare(`INSERT INTO infos(uid,title,text,image,images,category,ord,deleted,created_at,updated_at) VALUES(@uid,@title,@text,@image,@images,@category,@ord,@deleted,@created_at,@updated_at)
+  ON CONFLICT(uid) DO UPDATE SET title=excluded.title,text=excluded.text,image=excluded.image,images=excluded.images,category=excluded.category,ord=excluded.ord,deleted=excluded.deleted,created_at=excluded.created_at,updated_at=excluded.updated_at`);
 const IMG_OK = v => /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
+const MAX_IMAGES = 20;
 function saveInfo(i) {
-  const now = new Date().toISOString(); const img = s(i.image);
-  upsertInfo.run({ uid: s(i.uid) || crypto.randomUUID(), title: s(i.title).slice(0, 300), text: s(i.text), image: img && IMG_OK(img) ? img : '',
-    ord: Number(i.ord) || 0, deleted: i.deleted ? 1 : 0, created_at: s(i.created_at) || now, updated_at: s(i.updated_at) || now });
+  const now = new Date().toISOString();
+  let images;
+  if (Array.isArray(i.images)) images = i.images;
+  else { // sent by an older app that only knows one image: keep the other images if its one image is still the first
+    const old = i.uid ? getInfo(i.uid) : null; const one = s(i.image);
+    images = old && old.images.length && (!one || old.images[0] === one) ? old.images : one ? [one] : [];
+  }
+  images = images.map(s).filter(IMG_OK).slice(0, MAX_IMAGES);
+  if (i.deleted) images = [];
+  upsertInfo.run({ uid: s(i.uid) || crypto.randomUUID(), title: s(i.title).slice(0, 300), text: s(i.text), image: images[0] || '', images: JSON.stringify(images),
+    category: s(i.category).slice(0, 80), ord: Number(i.ord) || 0, deleted: i.deleted ? 1 : 0, created_at: s(i.created_at) || now, updated_at: s(i.updated_at) || now });
 }
 /** keep the newer version of each incoming info; returns nothing */
 const mergeInfosIn = list => { for (const i of list) { if (!i || !i.uid) continue; const c = db.prepare('SELECT updated_at FROM infos WHERE uid=?').get(i.uid); if (!c || s(i.updated_at) > s(c.updated_at)) saveInfo(i); } };
@@ -118,7 +133,7 @@ app.use('/api', (req, res, next) => { // CORS for the Android app
 
 const sessionToken = () => crypto.createHash('sha256').update(`smart-notes:${APP_USER}:${APP_PASSWORD}`).digest('hex');
 const same = (a, b) => { const h = x => crypto.createHash('sha256').update(String(x)).digest(); return crypto.timingSafeEqual(h(a), h(b)); };
-app.get('/api/info', (req, res) => res.json({ app: 'smart-notes', version: '4.4', auth: !!APP_PASSWORD }));
+app.get('/api/info', (req, res) => res.json({ app: 'smart-notes', version: '4.5', auth: !!APP_PASSWORD }));
 app.post('/api/login', (req, res) => {
   if (!APP_PASSWORD) return res.json({ token: '' });
   if (same(s(req.body?.username), APP_USER) && same(s(req.body?.password), APP_PASSWORD)) return res.json({ token: sessionToken() });
@@ -158,8 +173,23 @@ app.put('/api/infos/:uid', (req, res) => {
   saveInfo({ ...(old || {}), ...b, uid: req.params.uid, created_at: old?.created_at, updated_at: new Date().toISOString() });
   res.json(getInfo(req.params.uid));
 });
+// AI category for a card: ONLY the title (and the existing category names) is sent, never the text or the images
+app.post('/api/infos/:uid/classify', async (req, res) => {
+  const i = getInfo(req.params.uid); if (!i) return res.status(404).json({ error: 'not found' });
+  if (!i.title.trim()) return res.status(400).json({ error: 'کارت عنوان ندارد' });
+  try {
+    const cats = [...new Set(allInfos().map(x => x.category).filter(Boolean))];
+    saveInfo({ ...i, category: await classifyInfoTitle(activeProvider(), i.title, cats), updated_at: new Date().toISOString() });
+    res.json(getInfo(i.uid));
+  } catch (e) { res.status(502).json({ error: String(e.message || e) }); }
+});
+app.post('/api/infos/suggest', async (req, res) => { // for a card that is not saved yet: title only
+  const title = s(req.body?.title).trim(); if (!title) return res.status(400).json({ error: 'عنوان خالی است' });
+  try { res.json({ category: await classifyInfoTitle(activeProvider(), title, [...new Set(allInfos().map(x => x.category).filter(Boolean))]) }); }
+  catch (e) { res.status(502).json({ error: String(e.message || e) }); }
+});
 app.delete('/api/infos/:uid', (req, res) => {
-  const i = getInfo(req.params.uid); if (i) saveInfo({ ...i, deleted: 1, image: '', updated_at: new Date().toISOString() });
+  const i = getInfo(req.params.uid); if (i) saveInfo({ ...i, deleted: 1, images: [], updated_at: new Date().toISOString() });
   res.json({ ok: true });
 });
 
@@ -227,7 +257,7 @@ app.post('/api/import', (req, res) => {
       const infos = b.infos.filter(i => i && i.uid);
       if (b.mode === 'replace') {
         const keep = new Set(infos.map(i => i.uid));
-        for (const i of allInfos()) if (!keep.has(i.uid)) saveInfo({ ...i, deleted: 1, image: '', updated_at: now });
+        for (const i of allInfos()) if (!keep.has(i.uid)) saveInfo({ ...i, deleted: 1, images: [], updated_at: now });
         infos.forEach(i => saveInfo({ ...i, updated_at: now }));
       } else mergeInfosIn(infos);
     }

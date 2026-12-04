@@ -131,6 +131,16 @@ export async function testModel(p, model) {
   } catch (e) { return { ok: false, ms: Date.now() - t, error: str(e.message || e).slice(0, 300) }; }
 }
 
+// v4.5: category for a "useful info" card. ONLY its title and the existing category names go to the AI, never its text or images.
+export const INFO_PROMPT = `You sort the titles of saved cards (links, card numbers, addresses, documents) into short Persian categories.
+You only get the title. Return ONLY a JSON object: {"category": "..."}. Use 1-3 Persian words (e.g. "بانکی", "مدارک", "آدرس‌ها", "کاری", "لینک‌ها", "خانه").
+REUSE one of the existing categories whenever it fits.`;
+export async function classifyInfoTitle(provider, title, categories = []) {
+  const text = await callProvider(provider, INFO_PROMPT, `Existing categories: ${categories.length ? categories.join(' | ') : '(none yet)'}\nTitle: ${str(title).slice(0, 300)}`);
+  const m = str(text).match(/\{[\s\S]*\}/); if (!m) throw new Error('No JSON in AI response');
+  return str(JSON.parse(m[0]).category).trim().slice(0, 80);
+}
+
 export async function classifyText(provider, raw, notes) {
   return parseAiResult(await callProvider(provider, SYSTEM_PROMPT, buildUserPrompt(raw, notes)), raw);
 }

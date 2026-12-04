@@ -124,16 +124,37 @@ table.kv { font-size: .85rem; } table.kv th { position: static; width: 30%; } ta
 .info-top { margin: 4px 0 10px; flex-wrap: nowrap; }
 .info-top .searchbox { flex: 1; margin: 0; }
 .info-top > button { white-space: nowrap; }
-.infos { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-.icard { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; display: flex; flex-direction: column; }
-.icard .ithumb { width: 100%; height: 140px; object-fit: cover; display: block; cursor: zoom-in; background: var(--bg); }
-.icard .ibody { padding: 9px 11px 4px; cursor: pointer; flex: 1; }
-.icard .ititle { font-weight: 700; font-size: .92rem; }
-.icard .itext { color: var(--muted); font-size: .85rem; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; unicode-bidi: plaintext; }
-.icard .iacts { display: flex; gap: 4px; padding: 6px 8px 8px; flex-wrap: wrap; }
-.icard .iacts button { padding: 4px 10px; font-size: .8rem; border-radius: 999px; }
+/* v4.5: every card has the same size, whatever it holds */
+.infos { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.icard { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; display: flex; flex-direction: column; height: 246px; }
+.icard .imedia { height: 120px; flex: none; position: relative; background: var(--bg); cursor: zoom-in; overflow: hidden; }
+.icard .imedia img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.icard .icount { position: absolute; bottom: 6px; inset-inline-start: 6px; background: rgba(15,23,42,.75); color: #fff; font-size: .72rem; border-radius: 999px; padding: 2px 8px; }
+.icard .itextbox { cursor: pointer; padding: 10px 12px; box-sizing: border-box; background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+.icard .itextbox div { font-size: .85rem; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; unicode-bidi: plaintext; }
+.icard .ibody { padding: 8px 11px 0; cursor: pointer; flex: 1; min-height: 0; overflow: hidden; }
+.icard .ititle { font-weight: 700; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icard .imeta { display: flex; gap: 6px; align-items: center; margin-top: 3px; min-width: 0; }
+.icard .icat { font-size: .7rem; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 999px; padding: 0 7px; white-space: nowrap; flex: none; }
+.icard .itext { color: var(--muted); font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; min-width: 0; }
+.icard .iacts { display: flex; gap: 4px; padding: 6px 8px 8px; flex-wrap: nowrap; overflow: hidden; flex: none; }
+.icard .iacts button { padding: 4px 9px; font-size: .78rem; border-radius: 999px; white-space: nowrap; }
 .icard .iacts .grow { flex: 1; }
-.info-img img, #iv-img { max-width: 100%; max-height: 50vh; border-radius: 12px; display: block; margin: 6px auto; }
-#iv-img { max-height: 70vh; }
+#ichips:empty { display: none; }
+.row.nowrap { flex-wrap: nowrap; margin: 4px 0 0; }
+.row.nowrap input { min-width: 0; }
+.row.nowrap button { white-space: nowrap; }
+.igallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; margin: 6px 0; }
+.igallery:empty { display: none; }
+.gthumb { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); }
+.gthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gthumb button { position: absolute; top: 3px; inset-inline-end: 3px; padding: 0 6px; font-size: .7rem; border-radius: 999px; line-height: 1.6; }
+.gthumb .gfirst { inset-inline-end: auto; inset-inline-start: 3px; }
+.gthumb:first-child { outline: 2px solid var(--accent); outline-offset: -2px; }
+#iv-body { max-height: 72vh; overflow-y: auto; }
+.ivtext { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 10px; padding: 10px 12px; unicode-bidi: plaintext; }
+.ivimg { margin: 10px 0; }
+.ivimg img { max-width: 100%; max-height: 60vh; border-radius: 12px; display: block; margin: 0 auto; }
+.ivimg .row { margin: 6px 0; justify-content: center; }
 dialog label.btn { display: inline-block; color: var(--text); margin: 0; font-size: inherit; }
 .warn .retry { padding: 2px 10px; font-size: .75rem; border-radius: 999px; margin-inline-start: 6px; }
