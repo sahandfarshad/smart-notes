@@ -40,7 +40,7 @@ panel_url() {
 installed() { [ -f "$ENVF" ] && [ -f "${DIR}/docker-compose.yml" ]; }
 dc() {
   local prof=()
-  [ -n "$(getenv DOMAIN)" ] && prof=(--profile ssl)
+  [ -n "$(getenv DOMAIN)" ] && [ "$(getenv SSL_MODE)" != "nginx" ] && prof=(--profile ssl)
   (cd "$DIR" && docker compose "${prof[@]}" "$@")
 }
 is_running() { [ "$(docker inspect -f '{{.State.Running}}' "$APP" 2>/dev/null)" = "true" ]; }
@@ -191,8 +191,54 @@ do_port() {
   ok "Port changed to ${PORT_IN}. Panel: $(panel_url)"
   [ -n "$(getenv DOMAIN)" ] || warn "Connected Android apps must re-connect with the new token (menu: Show sync token)."
 }
+nginx_active() { command -v nginx >/dev/null && (systemctl is-active --quiet nginx 2>/dev/null || pgrep -x nginx >/dev/null); }
+nginx_conf() { if [ -d /etc/nginx/sites-available ]; then echo "/etc/nginx/sites-available/smart-notes.conf"; else echo "/etc/nginx/conf.d/smart-notes.conf"; fi; }
+ssl_revert() { # back to http://IP:PORT after a failed attempt
+  setenv DOMAIN ""; setenv SSL_MODE ""; setenv BIND "0.0.0.0"; rm -f "${DIR}/Caddyfile"; apply >/dev/null 2>&1
+  warn "SSL was not enabled. Panel is still at: $(panel_url)"
+}
+# SSL through the nginx that already uses ports 80/443 (other sites keep working)
+do_ssl_nginx() {
+  local d="$1" c port; c=$(nginx_conf); port=$(getenv PORT)
+  if ! command -v certbot >/dev/null || ! certbot plugins 2>/dev/null | grep -q nginx; then
+    info "Installing certbot (for nginx)..."
+    if command -v apt-get >/dev/null; then apt-get update -qq >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbot-nginx >/dev/null 2>&1
+    elif command -v dnf >/dev/null; then dnf install -y -q certbot python3-certbot-nginx >/dev/null 2>&1
+    elif command -v yum >/dev/null; then yum install -y -q certbot python3-certbot-nginx >/dev/null 2>&1; fi
+    command -v certbot >/dev/null || { err "Could not install certbot. Install it manually: apt install certbot python3-certbot-nginx"; return 1; }
+  fi
+  cat > "$c" <<EOF
+# Smart Notes (managed by smartnotes) - reverse proxy to the app container
+server {
+    listen 80;
+    server_name ${d};
+    client_max_body_size 600m;
+    location / {
+        proxy_pass http://127.0.0.1:${port};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_request_buffering off;
+    }
+}
+EOF
+  [ -d /etc/nginx/sites-enabled ] && ln -sf "$c" /etc/nginx/sites-enabled/smart-notes.conf
+  nginx -t >/dev/null 2>&1 || { err "nginx config test failed:"; nginx -t; rm -f "$c" /etc/nginx/sites-enabled/smart-notes.conf; return 1; }
+  systemctl reload nginx 2>/dev/null || nginx -s reload
+  info "Requesting a free Let's Encrypt certificate (certbot)..."
+  certbot --nginx -d "$d" --non-interactive --agree-tos --register-unsafely-without-email --redirect || {
+    err "certbot failed. Check that ${d} points to this server and port 80 is reachable from the internet."
+    rm -f "$c" /etc/nginx/sites-enabled/smart-notes.conf; systemctl reload nginx 2>/dev/null || nginx -s reload; return 1; }
+  setenv DOMAIN "$d"; setenv SSL_MODE "nginx"; setenv BIND "127.0.0.1"
+  apply || return 1
+  return 0
+}
 do_ssl() {
-  local d ip dip
+  local d ip dip busy=0
   read -rp "Domain (must already point to this server, e.g. notes.example.com): " d
   d=$(echo "$d" | sed -E 's#^https?://##; s#/.*$##' | tr 'A-Z' 'a-z')
   [ -z "$d" ] && { warn "Cancelled."; return; }
@@ -202,14 +248,29 @@ do_ssl() {
     warn "DNS of ${d} points to '${dip:-nothing}', this server is ${ip}."
     read -rp "Continue anyway? [y/N]: " a; [[ "$a" =~ ^[Yy]$ ]] || return
   fi
+  open_fw 80; open_fw 443
   if ! docker ps --format '{{.Names}}' | grep -q '^smart-notes-caddy$'; then
-    for p in 80 443; do port_free "$p" || warn "Port $p is in use by another program (nginx/apache?). SSL may fail."; done
+    for p in 80 443; do port_free "$p" || busy=1; done
+  fi
+  if [ "$(getenv SSL_MODE)" = "nginx" ] || { [ "$busy" = 1 ] && nginx_active; }; then
+    info "nginx already uses ports 80/443 - using it for SSL (your other sites keep working)."
+    if do_ssl_nginx "$d"; then sleep 2; ok "SSL is active: https://${d}"; warn "Panel address changed to $(panel_url). Re-connect the Android app with the new token."
+    else ssl_revert; fi
+    return
+  fi
+  if [ "$busy" = 1 ]; then
+    err "Ports 80/443 are used by another program (not nginx). Stop it, or put this app behind it manually (proxy to 127.0.0.1:$(getenv PORT))."
+    return
   fi
   printf '%s {\n    encode gzip\n    reverse_proxy app:8080\n}\n' "$d" > "${DIR}/Caddyfile"
-  setenv DOMAIN "$d"; setenv BIND "127.0.0.1"
-  open_fw 80; open_fw 443
+  setenv DOMAIN "$d"; setenv SSL_MODE "caddy"; setenv BIND "127.0.0.1"
   info "Requesting a free Let's Encrypt certificate..."
-  apply
+  if ! (cd "$DIR" && docker compose --profile ssl pull caddy); then
+    err "Could not download the Caddy image from Docker Hub (403 = Docker Hub blocks this server's country)."
+    warn "Fix: install nginx (apt install nginx) and run this option again; it will use nginx + certbot instead."
+    ssl_revert; return
+  fi
+  apply || { ssl_revert; return; }
   sleep 8
   if curl -sfo /dev/null --max-time 15 "https://${d}/api/info"; then ok "SSL is active: https://${d}"; else warn "Certificate not ready yet. Check in a minute: https://${d}  (logs: docker logs smart-notes-caddy)"; fi
   warn "Panel address changed to $(panel_url). Re-connect the Android app with the new token."
@@ -217,8 +278,13 @@ do_ssl() {
 do_ssl_remove() {
   [ -z "$(getenv DOMAIN)" ] && { warn "SSL is not configured."; return; }
   read -rp "Remove SSL and go back to http://IP:PORT ? [y/N]: " a; [[ "$a" =~ ^[Yy]$ ]] || return
-  dc stop caddy >/dev/null 2>&1; dc rm -f caddy >/dev/null 2>&1
-  setenv DOMAIN ""; setenv BIND "0.0.0.0"; rm -f "${DIR}/Caddyfile"
+  if [ "$(getenv SSL_MODE)" = "nginx" ]; then
+    rm -f "$(nginx_conf)" /etc/nginx/sites-enabled/smart-notes.conf
+    systemctl reload nginx 2>/dev/null || nginx -s reload
+  else
+    (cd "$DIR" && docker compose --profile ssl stop caddy >/dev/null 2>&1; docker compose --profile ssl rm -f caddy >/dev/null 2>&1)
+  fi
+  setenv DOMAIN ""; setenv SSL_MODE ""; setenv BIND "0.0.0.0"; rm -f "${DIR}/Caddyfile"
   apply
   ok "SSL removed. Panel: $(panel_url)"
   warn "Re-connect the Android app with the new token."
