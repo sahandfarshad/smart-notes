@@ -240,8 +240,8 @@ do_ssl() {
     read -rp "Continue anyway? [y/N]: " a; [[ "$a" =~ ^[Yy]$ ]] || return
   fi
   # 1) port for the HTTPS panel
-  if port_free 443 || [ "$(getenv PORT)" = "443" ]; then def=443; else def=$(getenv PORT); fi # 443 busy: keep the panel's own port (free for other programs)
-  [ "$def" != "443" ] && echo "   Port 443 is busy. Default = the panel's current port (${def}); any free port works, e.g. a random one: $(shuf -i 20000-60000 -n 1 2>/dev/null)"
+  def=$(getenv PORT) # default: keep the panel's own port; the user may pick any free port
+  echo "   Press Enter to keep the panel port (${def}), or type another free port (e.g. $(shuf -i 20000-60000 -n 1 2>/dev/null)$(port_free 443 && echo ', or 443 for an address without a port'))."
   while true; do
     read -rp "HTTPS port for the panel [${def}]: " hp; hp=${hp:-$def}
     valid_port "$hp" || { warn "Enter a number between 1 and 65535."; continue; }
