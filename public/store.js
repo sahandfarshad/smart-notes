@@ -35,6 +35,10 @@ export class RemoteStore {
   exportAll(keys) { return this.api('/export' + (keys ? '?keys=1' : '')); }
   importAll(data, mode, importAi) { return this.api('/import', { method: 'POST', body: { ...data, mode, importAi } }); }
   syncToken() { return this.api('/sync/token'); }
+  // plans (v4.7, never sent to the AI)
+  plans() { return this.api('/plans'); }
+  savePlan(p) { return this.api('/plans/' + encodeURIComponent(p.uid), { method: 'PUT', body: p }); }
+  removePlan(uid) { return this.api('/plans/' + encodeURIComponent(uid), { method: 'DELETE' }); }
   // useful info (never sent to the AI)
   infos() { return this.api('/infos'); }
   saveInfo(i) { return this.api('/infos/' + encodeURIComponent(i.uid), { method: 'PUT', body: i }); }
@@ -69,12 +73,13 @@ async function readJson(r, url) {
 // ---------------------------------------------------------------- local (Android, offline)
 function idb() {
   return new Promise((resolve, reject) => {
-    const r = indexedDB.open('smart-notes', 2);
+    const r = indexedDB.open('smart-notes', 3);
     r.onupgradeneeded = () => {
       const have = r.result.objectStoreNames;
       if (!have.contains('notes')) r.result.createObjectStore('notes', { keyPath: 'uid' });
       if (!have.contains('kv')) r.result.createObjectStore('kv');
       if (!have.contains('infos')) r.result.createObjectStore('infos', { keyPath: 'uid' }); // useful info: separate store, never given to the AI
+      if (!have.contains('plans')) r.result.createObjectStore('plans', { keyPath: 'uid' }); // v4.7: plans and goals
     };
     r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
   });
@@ -86,7 +91,7 @@ const tx = (db, store, mode, fn) => new Promise((resolve, reject) => {
 
 export class LocalStore {
   constructor() { this.kind = 'local'; this.db = null; this.cache = null; }
-  async init() { this.db = await idb(); this.cache = await tx(this.db, 'notes', 'readonly', s => s.getAll()); this.infoCache = await tx(this.db, 'infos', 'readonly', s => s.getAll()); }
+  async init() { this.db = await idb(); this.cache = await tx(this.db, 'notes', 'readonly', s => s.getAll()); this.infoCache = await tx(this.db, 'infos', 'readonly', s => s.getAll()); this.planCache = await tx(this.db, 'plans', 'readonly', s => s.getAll()); }
   async kvGet(k, def) { const v = await tx(this.db, 'kv', 'readonly', s => s.get(k)); return v === undefined ? def : v; }
   kvSet(k, v) { return tx(this.db, 'kv', 'readwrite', s => s.put(v, k)); }
   async put(n) { n = JSON.parse(JSON.stringify(n)); await tx(this.db, 'notes', 'readwrite', s => s.put(n)); const i = this.cache.findIndex(x => x.uid === n.uid); i >= 0 ? (this.cache[i] = n) : this.cache.push(n); return n; }
@@ -113,6 +118,12 @@ export class LocalStore {
     return done;
   }
 
+  // ---- plans
+  async plans() { return this.planCache.filter(p => !p.deleted); }
+  async putPlan(p) { p = JSON.parse(JSON.stringify(p)); await tx(this.db, 'plans', 'readwrite', s => s.put(p)); const k = this.planCache.findIndex(x => x.uid === p.uid); k >= 0 ? (this.planCache[k] = p) : this.planCache.push(p); return p; }
+  async savePlan(p) { const old = this.planCache.find(x => x.uid === p.uid); const now = new Date().toISOString(); return this.putPlan({ ...(old || {}), ...p, created_at: old?.created_at || now, updated_at: now }); }
+  async removePlan(uid) { const p = this.planCache.find(x => x.uid === uid); if (p) await this.savePlan({ ...p, deleted: 1 }); }
+  async mergePlans(list) { for (const p of list || []) { if (!p?.uid) continue; const c = this.planCache.find(x => x.uid === p.uid); if (!c || String(p.updated_at) > String(c.updated_at)) await this.putPlan(p); } }
   // ---- useful info (separate store; classify() only ever sees this.cache = notes)
   async infos() { return this.infoCache.filter(i => !i.deleted); }
   async putInfo(i) { i = JSON.parse(JSON.stringify(i)); await tx(this.db, 'infos', 'readwrite', s => s.put(i)); const k = this.infoCache.findIndex(x => x.uid === i.uid); k >= 0 ? (this.infoCache[k] = i) : this.infoCache.push(i); return i; }
@@ -162,7 +173,7 @@ export class LocalStore {
   async exportAll(keys) {
     const ai = await this.getAi();
     if (!keys) ai.providers = ai.providers.map(p => ({ ...p, apiKey: '' }));
-    return { app: 'smart-notes', version: 3, exported_at: new Date().toISOString(), notes: this.cache, ai, infos: this.infoCache };
+    return { app: 'smart-notes', version: 3, exported_at: new Date().toISOString(), notes: this.cache, ai, infos: this.infoCache, plans: this.planCache };
   }
   async importAll(data, mode, importAi) {
     const now = new Date().toISOString();
@@ -184,6 +195,14 @@ export class LocalStore {
         for (const i of infos) await this.putInfo({ ...i, updated_at: now });
       } else await this.mergeInfos(infos);
     }
+    if (Array.isArray(data.plans)) {
+      const plans = data.plans.filter(p => p && p.uid);
+      if (mode === 'replace') {
+        const keep = new Set(plans.map(p => p.uid));
+        for (const p of this.planCache) if (!keep.has(p.uid) && !p.deleted) await this.putPlan({ ...p, deleted: 1, updated_at: now });
+        for (const p of plans) await this.putPlan({ ...p, updated_at: now });
+      } else await this.mergePlans(plans);
+    }
     return { imported: incoming.length };
   }
 
@@ -199,7 +218,7 @@ export class LocalStore {
     // first connection: AI settings come from the server, notes of both sides are merged
     if (remote.ai?.providers) await this.setAi(remote.ai);
     await this.replaceAll(mergeNotes(this.cache, remote.notes || []));
-    await this.mergeInfos(remote.infos);
+    await this.mergeInfos(remote.infos); await this.mergePlans(remote.plans);
     await this.kvSet('server', { url, key, lastSync: null });
     await this.kvSet('infoServerIndex', remote.infos ? Object.fromEntries(remote.infos.map(i => [i.uid, i.updated_at])) : {});
     return { url, ...(await this.sync()) };
@@ -217,13 +236,14 @@ export class LocalStore {
         const infos = this.infoCache.filter(i => !sIdx[i.uid] || String(i.updated_at) > String(sIdx[i.uid]));
         const infoIndex = Object.fromEntries(this.infoCache.map(i => [i.uid, i.updated_at]));
         r = await fetch(srv.url + '/api/sync', { method: 'POST', headers: { Authorization: 'Bearer ' + srv.key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ notes: this.cache, ai: await this.getAi(), infos, infoIndex }) });
+          body: JSON.stringify({ notes: this.cache, ai: await this.getAi(), infos, infoIndex, plans: this.planCache }) });
       } catch { throw new Error('سرور در دسترس نیست'); }
       if (r.status === 401) throw new Error('توکن باطل شده؛ توکن جدید را وارد کنید');
       if (!r.ok) throw new Error('همگام‌سازی ناموفق بود');
       const remote = await readJson(r, srv.url);
       await this.replaceAll(mergeNotes(this.cache, remote.notes || []));
       if (remote.infos) await this.mergeInfos(remote.infos);
+      if (remote.plans) await this.mergePlans(remote.plans);
       if (remote.infoIndex) await this.kvSet('infoServerIndex', remote.infoIndex);
       const mine = await this.getAi();
       if (remote.ai?.providers && String(remote.ai.updated_at) > String(mine.updated_at)) await this.setAi(remote.ai);

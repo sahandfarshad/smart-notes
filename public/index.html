@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1220" />
   <script>/* theme before first paint: last choice, else the system's */
-    (function () { var t = localStorage.getItem('sn_theme'); if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; document.documentElement.dataset.theme = t; })();
+    (function () { document.documentElement.dataset.font = localStorage.getItem('sn_font') === 'vazir' ? 'vazir' : 'system'; var t = localStorage.getItem('sn_theme'); if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; document.documentElement.dataset.theme = t; })();
   </script>
   <title>دفترچه هوشمند</title>
   <link rel="manifest" href="manifest.json" />
@@ -35,6 +35,7 @@
     <span class="grow"></span>
     <button id="theme-btn" class="icon-btn" title="تم روشن / تاریک" aria-label="تم">🌙</button>
   </header>
+  <div id="subtabs" class="subtabs"></div>
 
   <!-- PAGE 1: add + instant search -->
   <section id="page-home" class="page active">
@@ -51,6 +52,19 @@
   </section>
 
   <!-- PAGE: useful info (links, texts, images for everyday use; the AI never sees this) -->
+  <!-- PAGE: plans (v4.7) - today + goals; items whose date has passed are in History -->
+  <section id="page-plans" class="page">
+    <div class="brand"><span id="plan-head">برنامه‌های امروز</span> <span id="plan-sub" class="badge"></span></div>
+    <form id="plan-quick" class="plan-quick" autocomplete="off">
+      <input name="title" placeholder="برنامه یا هدف جدید…" required />
+      <input name="date" type="date" title="تاریخ" />
+      <input name="time" type="time" title="ساعت" />
+      <button class="primary">➕ افزودن</button>
+    </form>
+    <div id="plan-datehint" class="hint"></div>
+    <div id="plans"></div>
+  </section>
+
   <section id="page-info" class="page">
     <div class="brand">📎 اطلاعات کاربردی <span class="badge" title="این تب فقط به ترتیب زمان ثبت چیده می‌شود و هوش مصنوعی چیزی را در آن تغییر نمی‌دهد">🕒 به ترتیب زمان ثبت · 🔒 دور از هوش مصنوعی</span></div>
     <div class="row info-top">
@@ -103,6 +117,12 @@
       </div>
     </div>
 
+    <h3>🔤 فونت</h3>
+    <div class="box">
+      <label class="check"><input type="radio" name="font" value="system" /> فونت سیستم (ظریف، مثل ChatGPT)</label>
+      <label class="check"><input type="radio" name="font" value="vazir" /> وزیرمتن (گردتر و پررنگ‌تر)</label>
+    </div>
+
     <h3>🤖 هوش مصنوعی</h3>
     <p class="hint">کلید API را وارد کنید و «دریافت مدل‌ها» را بزنید. روی هر کارت بزنید تا تست شود؛ از بین مدل‌های سالم یکی را انتخاب کنید. تنظیمات بین سرور و گوشی همگام می‌شود.</p>
     <div id="providers"></div>
@@ -142,12 +162,10 @@
   </section>
 
   <nav id="tabs">
-    <button data-page="home" class="active"><span>🏠</span>خانه</button>
-    <button data-page="info"><span>📎</span>کاربردی</button>
-    <button data-page="infocats"><span>🗂️</span>دسته‌ها</button>
-    <button data-page="browse"><span>🌳</span>مرور</button>
-    <button data-page="table"><span>📋</span>جدول</button>
-    <button data-page="settings"><span>⚙️</span>تنظیمات</button>
+    <button data-group="memory" class="active"><span>🧠</span>حافظه</button>
+    <button data-group="useful"><span>📎</span>کاربردی</button>
+    <button data-group="plans"><span>🎯</span>برنامه‌ها</button>
+    <button data-group="settings"><span>⚙️</span>تنظیمات</button>
   </nav>
 
 
@@ -225,6 +243,25 @@
     </form>
   </dialog>
   <datalist id="cat-list"></datalist>
+  <dialog id="plan-editor">
+    <form method="dialog" id="plan-form">
+      <h3>ویرایش برنامه</h3>
+      <label>عنوان<input name="title" required /></label>
+      <label>توضیح<textarea name="note" rows="3"></textarea></label>
+      <label>نوع<select name="kind">
+        <option value="day">برنامه روزانه</option><option value="week">هدف یک‌هفته‌ای</option><option value="month">هدف یک‌ماهه</option>
+        <option value="month3">هدف سه‌ماهه</option><option value="month6">هدف شش‌ماهه</option><option value="year">هدف یک‌ساله</option></select></label>
+      <div class="row2"><label>تاریخ<input name="date" type="date" /></label><label>ساعت<input name="time" type="time" /></label></div>
+      <p id="plan-ejal" class="hint"></p>
+      <label class="check"><input type="checkbox" name="done" /> انجام شد ✅</label>
+      <div class="row">
+        <button value="save" class="primary">ذخیره</button>
+        <button value="delete" class="danger" formnovalidate>حذف</button>
+        <button value="cancel" formnovalidate>بستن</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast"></div>
   <script type="module" src="app.js"></script>
 </body>

@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS infos (
   uid TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT '',
   ord REAL NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+-- "plans" (v4.7): today's plans and goals (1 week ... 1 year). An item goes to History once its date has passed. Never sent to the AI.
+CREATE TABLE IF NOT EXISTS plans (
+  uid TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'day', title TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  date TEXT NOT NULL DEFAULT '', time TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 `);
 // migrate v1 databases
 const cols = db.prepare('PRAGMA table_info(notes)').all().map(c => c.name);
@@ -132,6 +138,19 @@ function collectFiles(minAgeMs = 0) {
 }
 collectFiles(24 * 3600e3); setInterval(() => collectFiles(24 * 3600e3), 6 * 3600e3).unref();
 /** keep the newer version of each incoming info; returns nothing */
+// ---- plans
+const PLAN_KINDS = ['day', 'week', 'month', 'month3', 'month6', 'year'];
+const allPlans = (withDeleted = false) => db.prepare(`SELECT * FROM plans ${withDeleted ? '' : 'WHERE deleted=0'} ORDER BY date, time, created_at`).all();
+const getPlan = uid => db.prepare('SELECT * FROM plans WHERE uid=?').get(uid);
+const upsertPlan = db.prepare(`INSERT INTO plans(uid,kind,title,note,date,time,done,deleted,created_at,updated_at) VALUES(@uid,@kind,@title,@note,@date,@time,@done,@deleted,@created_at,@updated_at)
+  ON CONFLICT(uid) DO UPDATE SET kind=excluded.kind,title=excluded.title,note=excluded.note,date=excluded.date,time=excluded.time,done=excluded.done,deleted=excluded.deleted,updated_at=excluded.updated_at`);
+function savePlan(p) {
+  const now = new Date().toISOString();
+  upsertPlan.run({ uid: s(p.uid) || crypto.randomUUID(), kind: PLAN_KINDS.includes(p.kind) ? p.kind : 'day', title: s(p.title).slice(0, 500), note: s(p.note).slice(0, 20000),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(s(p.date)) ? s(p.date) : '', time: /^\d{2}:\d{2}$/.test(s(p.time)) ? s(p.time) : '',
+    done: p.done ? 1 : 0, deleted: p.deleted ? 1 : 0, created_at: s(p.created_at) || now, updated_at: s(p.updated_at) || now });
+}
+const mergePlansIn = list => { for (const p of list) { if (!p || !p.uid) continue; const c = getPlan(p.uid); if (!c || s(p.updated_at) > s(c.updated_at)) savePlan(p); } };
 const mergeInfosIn = list => { for (const i of list) { if (!i || !i.uid) continue; const c = db.prepare('SELECT updated_at FROM infos WHERE uid=?').get(i.uid); if (!c || s(i.updated_at) > s(c.updated_at)) saveInfo(i); } };
 
 async function classify(uid) {
@@ -211,6 +230,16 @@ app.post('/api/infos/suggest', async (req, res) => { // for a card that is not s
   try { res.json({ category: await classifyInfoTitle(activeProvider(), title, [...new Set(allInfos().map(x => x.category).filter(Boolean))]) }); }
   catch (e) { res.status(502).json({ error: String(e.message || e) }); }
 });
+app.get('/api/plans', (req, res) => res.json(allPlans()));
+app.put('/api/plans/:uid', (req, res) => {
+  const old = getPlan(req.params.uid);
+  savePlan({ ...(old || {}), ...(req.body || {}), uid: req.params.uid, created_at: old?.created_at, updated_at: new Date().toISOString() });
+  res.json(getPlan(req.params.uid));
+});
+app.delete('/api/plans/:uid', (req, res) => {
+  const p = getPlan(req.params.uid); if (p) savePlan({ ...p, deleted: 1, updated_at: new Date().toISOString() });
+  res.json({ ok: true });
+});
 app.delete('/api/infos/:uid', (req, res) => {
   const i = getInfo(req.params.uid); if (i) { saveInfo({ ...i, deleted: 1, images: [], files: [], updated_at: new Date().toISOString() }); collectFiles(3600e3); }
   res.json({ ok: true });
@@ -242,7 +271,7 @@ app.get('/api/files/:id', (req, res) => {
 });
 
 // ---- sync (Android app, with the sync token): notes by uid, newest updated_at wins (deletes are tombstones), AI settings newest wins
-app.get('/api/sync', (req, res) => res.json({ notes: allNotes(true), ai: getAi(), infos: allInfos(true), server_time: new Date().toISOString() }));
+app.get('/api/sync', (req, res) => res.json({ notes: allNotes(true), ai: getAi(), infos: allInfos(true), plans: allPlans(true), server_time: new Date().toISOString() }));
 app.post('/api/sync', (req, res) => {
   const incoming = Array.isArray(req.body?.notes) ? req.body.notes.filter(n => n && n.uid) : [];
   db.transaction(() => {
@@ -251,11 +280,12 @@ app.post('/api/sync', (req, res) => {
     const ai = req.body?.ai;
     if (ai && Array.isArray(ai.providers) && s(ai.updated_at) > s(getAi().updated_at)) setAi(ai);
     if (Array.isArray(req.body?.infos)) mergeInfosIn(req.body.infos);
+    if (Array.isArray(req.body?.plans)) mergePlansIn(req.body.plans);
   })();
   // useful info is sent incrementally (images are big): the phone lists what it has (uid -> updated_at), we return only what is newer here
   const have = req.body?.infoIndex && typeof req.body.infoIndex === 'object' ? req.body.infoIndex : null;
   const infos = have ? allInfos(true).filter(i => !have[i.uid] || s(i.updated_at) > s(have[i.uid])) : allInfos(true);
-  res.json({ notes: allNotes(true), ai: getAi(), infos, infoIndex: Object.fromEntries(allInfos(true).map(i => [i.uid, i.updated_at])), server_time: new Date().toISOString() });
+  res.json({ notes: allNotes(true), ai: getAi(), infos, infoIndex: Object.fromEntries(allInfos(true).map(i => [i.uid, i.updated_at])), plans: allPlans(true), server_time: new Date().toISOString() });
 });
 app.get('/api/sync/token', (req, res) => {
   if (req.viaSync) return res.status(403).json({ error: 'forbidden' });
@@ -288,7 +318,7 @@ app.post('/api/ai/test', async (req, res) => res.json(await testModel(withSavedK
 app.get('/api/export', (req, res) => {
   const ai = getAi();
   if (req.query.keys !== '1') ai.providers = ai.providers.map(p => ({ ...p, apiKey: '' }));
-  res.json({ app: 'smart-notes', version: 3, exported_at: new Date().toISOString(), notes: allNotes(true), ai, infos: allInfos(true) });
+  res.json({ app: 'smart-notes', version: 3, exported_at: new Date().toISOString(), notes: allNotes(true), ai, infos: allInfos(true), plans: allPlans(true) });
 });
 app.post('/api/import', (req, res) => {
   const b = req.body || {};
@@ -308,6 +338,14 @@ app.post('/api/import', (req, res) => {
         for (const i of allInfos()) if (!keep.has(i.uid)) saveInfo({ ...i, deleted: 1, images: [], files: [], updated_at: now });
         infos.forEach(i => saveInfo({ ...i, updated_at: now }));
       } else mergeInfosIn(infos);
+    }
+    if (Array.isArray(b.plans)) {
+      const plans = b.plans.filter(p => p && p.uid);
+      if (b.mode === 'replace') {
+        const keep = new Set(plans.map(p => p.uid));
+        for (const p of allPlans()) if (!keep.has(p.uid)) savePlan({ ...p, deleted: 1, updated_at: now });
+        plans.forEach(p => savePlan({ ...p, updated_at: now }));
+      } else mergePlansIn(plans);
     }
   })();
   res.json({ imported: notes.length });

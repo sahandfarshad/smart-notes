@@ -94,6 +94,11 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.7 – sections, plans, font
+- Bottom bar has four sections, each with sub-tabs at the top: حافظه (خانه / درختی / جدول), کاربردی (همه / دسته‌ها), برنامه‌ها, تنظیمات.
+- برنامه‌ها: today's plans plus goals for 1 week, 1 month, 3 months, 6 months and 1 year, each with date and time and a done check. Anything whose date has passed moves to History by itself. Never sent to the AI. Synced and included in backups.
+- Font: system font by default (thinner, like ChatGPT); Vazirmatn can be chosen in Settings.
+
 ## v4.6.1 – category picker, polished look
 - Card editor shows existing categories as chips to tap (no typing needed).
 - More refined design: gradient accents, glass surfaces, hover glow on cards (sizes unchanged).

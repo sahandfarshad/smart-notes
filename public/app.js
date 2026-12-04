@@ -27,21 +27,38 @@ let page = 'home';
 // ------------------------------------------------------------ data
 async function reload() {
   try { notes = (await store.all()).sort(byDate); } catch (e) { if (e.message !== 'auth') toast('خطا: ' + e.message); }
-  reloadInfos();
+  reloadInfos(); reloadPlans();
   $('#cat-list').innerHTML = [...new Set(notes.map(n => n.category))].map(c => `<option value="${esc(c)}">`).join('');
   render();
 }
-function render() { if (page === 'home') renderHome(); if (page === 'table') renderTable(); if (page === 'browse') renderBrowse(); if (page === 'info') renderInfos(); if (page === 'infocats') renderInfoCats(); }
+function render() { if (page === 'home') renderHome(); if (page === 'table') renderTable(); if (page === 'browse') renderBrowse(); if (page === 'info') renderInfos(); if (page === 'infocats') renderInfoCats(); if (page === 'plans') renderPlans(); }
 
 // ------------------------------------------------------------ navigation
+// four sections at the bottom, each with its own sub-tabs at the top (v4.7)
+const GROUPS = {
+  memory: [['home', '🏠 خانه'], ['browse', '🌳 درختی'], ['table', '📋 جدول']],
+  useful: [['info', '📎 همه'], ['infocats', '🗂️ دسته‌ها']],
+  plans: [['plans:day', '☀️ امروز'], ['plans:week', 'یک هفته'], ['plans:month', 'یک ماه'], ['plans:month3', 'سه ماه'], ['plans:month6', 'شش ماه'], ['plans:year', 'یک سال'], ['plans:history', '🕘 History']],
+  settings: [],
+};
+const groupOf = p => Object.keys(GROUPS).find(g => g === p || GROUPS[g].some(([id]) => id === p)) || 'memory';
+let planView = 'day';
 function go(p) {
-  page = p;
-  $$('.page').forEach(x => x.classList.toggle('active', x.id === 'page-' + p));
-  $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.page === p));
-  if (p === 'settings') loadSettings(); else render();
+  if (GROUPS[p]) p = localStorage.getItem('sn_sub_' + p) || GROUPS[p][0]?.[0] || p; // a section opens on its last sub-tab
+  const g = groupOf(p);
+  if (p.startsWith('plans:')) { planView = p.slice(6); page = 'plans'; } else page = p;
+  if (GROUPS[g].length) localStorage.setItem('sn_sub_' + g, p);
+  localStorage.setItem('sn_group', g);
+  $$('.page').forEach(x => x.classList.toggle('active', x.id === 'page-' + page));
+  $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.group === g));
+  $('#subtabs').innerHTML = GROUPS[g].map(([id, label]) => `<button data-sub="${id}" class="${id === p ? 'active' : ''}">${label}</button>`).join('');
+  $('#subtabs').hidden = !GROUPS[g].length;
+  $$('#subtabs [data-sub]').forEach(b => b.onclick = () => go(b.dataset.sub));
+  if (page === 'settings') loadSettings(); else render();
+  if (page === 'plans') reloadPlans();
   window.scrollTo(0, 0);
 }
-$$('#tabs button').forEach(b => b.onclick = () => go(b.dataset.page));
+$$('#tabs button').forEach(b => b.onclick = () => go(b.dataset.group));
 
 // ------------------------------------------------------------ page 1: add + instant search
 function item(n, q) {
@@ -699,6 +716,98 @@ $('#import').onchange = async e => {
 };
 $('#logout').onclick = () => { store.logout(); location.reload(); };
 
+// ------------------------------------------------------------ plans (v4.7): today + goals; a passed date moves an item to History
+let plans = [];
+const PLAN_LABEL = { day: 'برنامه‌های امروز', week: 'اهداف یک‌هفته‌ای', month: 'اهداف یک‌ماهه', month3: 'اهداف سه‌ماهه', month6: 'اهداف شش‌ماهه', year: 'اهداف یک‌ساله', history: 'History' };
+const PLAN_KIND_SHORT = { day: 'امروز', week: 'یک هفته', month: 'یک ماه', month3: 'سه ماه', month6: 'شش ماه', year: 'یک سال' };
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const todayYmd = () => ymd(new Date());
+function defaultDate(kind) { // the end of the period, counted from today
+  const d = new Date();
+  if (kind === 'week') d.setDate(d.getDate() + 7);
+  else if (kind === 'month') d.setMonth(d.getMonth() + 1);
+  else if (kind === 'month3') d.setMonth(d.getMonth() + 3);
+  else if (kind === 'month6') d.setMonth(d.getMonth() + 6);
+  else if (kind === 'year') d.setFullYear(d.getFullYear() + 1);
+  return ymd(d);
+}
+const WEEKDAYS = ['یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه'];
+const jalaliOf = s => (s ? WEEKDAYS[new Date(s + 'T12:00').getDay()] + ' ' + faDate(s + 'T12:00:00') : '');
+const daysLeft = s => Math.round((new Date(s + 'T12:00') - new Date(todayYmd() + 'T12:00')) / 864e5);
+const isPast = p => p.date && p.date < todayYmd();
+async function reloadPlans() {
+  try { plans = await store.plans(); } catch (e) { if (e.message !== 'auth') toast('خطا: ' + e.message); }
+  if (page === 'plans') renderPlans();
+}
+function planRow(p, showKind) {
+  const left = p.date && !isPast(p) && p.kind !== 'day' ? daysLeft(p.date) : null;
+  const when = [p.date ? jalaliOf(p.date) : '', p.time ? '⏰ ' + faNum(p.time) : ''].filter(Boolean).join(' · ');
+  return `<div class="plan${p.done ? ' done' : ''}" data-uid="${esc(p.uid)}">
+    <button class="pcheck" data-pact="done" title="انجام شد">${p.done ? '✓' : ''}</button>
+    <div class="pbody" data-pact="edit">
+      <div class="ptitle">${esc(p.title)}</div>
+      ${p.note ? `<div class="pnote">${esc(p.note)}</div>` : ''}
+      <div class="pmeta">${showKind ? `<span class="pkind">${PLAN_KIND_SHORT[p.kind] || ''}</span>` : ''}${when ? `<span>${esc(when)}</span>` : ''}${left !== null ? `<span class="pleft">${left === 0 ? 'امروز' : faNum(left) + ' روز مانده'}</span>` : ''}</div>
+    </div></div>`;
+}
+function renderPlans() {
+  const v = planView, today = todayYmd();
+  $('#plan-head').textContent = PLAN_LABEL[v];
+  $('#plan-quick').hidden = v === 'history';
+  const q = $('#plan-quick');
+  if (v !== 'history' && q.dataset.v !== v) { q.dataset.v = v; q.date.value = v === 'day' ? today : defaultDate(v); q.time.value = ''; }
+  $('#plan-datehint').textContent = v === 'history' ? '' : q.date.value ? 'تاریخ: ' + jalaliOf(q.date.value) : '';
+  let html = '';
+  if (v === 'history') {
+    const past = plans.filter(isPast).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+    $('#plan-sub').textContent = past.length ? `${faNum(past.filter(p => p.done).length)} از ${faNum(past.length)} انجام شده` : '';
+    const byDay = {}; past.forEach(p => (byDay[p.date] ||= []).push(p));
+    html = Object.entries(byDay).map(([d, l]) => `<div class="igroup"><div class="igroup-h">${esc(jalaliOf(d))}<span class="ncount">${faNum(l.filter(p => p.done).length)}/${faNum(l.length)}</span></div><div class="plist">${l.map(p => planRow(p, true)).join('')}</div></div>`).join('')
+      || '<p class="hint">هنوز چیزی در History نیست. برنامه‌هایی که تاریخشان بگذرد اینجا می‌آیند.</p>';
+  } else {
+    const list = plans.filter(p => p.kind === v && !isPast(p)).sort((a, b) => (a.done - b.done) || (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
+    $('#plan-sub').textContent = list.length ? `${faNum(list.filter(p => p.done).length)} از ${faNum(list.length)} انجام شده` : '';
+    html = list.length ? `<div class="plist">${list.map(p => planRow(p, false)).join('')}</div>`
+      : `<p class="hint">${v === 'day' ? 'برای امروز برنامه‌ای ثبت نشده.' : 'هدفی در این بازه ثبت نشده.'} از کادر بالا اضافه کنید؛ وقتی تاریخش بگذرد به History می‌رود.</p>`;
+  }
+  $('#plans').innerHTML = html;
+  $$('#plans [data-pact]').forEach(el => el.onclick = async () => {
+    const p = plans.find(x => x.uid === el.closest('.plan').dataset.uid); if (!p) return;
+    if (el.dataset.pact === 'done') { await store.savePlan({ ...p, done: p.done ? 0 : 1 }); await reloadPlans(); autoSync(); }
+    else openPlanEditor(p);
+  });
+}
+$('#plan-quick').date.addEventListener('input', () => { const d = $('#plan-quick').date.value; $('#plan-datehint').textContent = d ? 'تاریخ: ' + jalaliOf(d) : ''; });
+$('#plan-quick').addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target, title = f.title.value.trim(); if (!title) return;
+  const p = { uid: uuid(), kind: planView, title, note: '', date: f.date.value || (planView === 'day' ? todayYmd() : defaultDate(planView)), time: f.time.value, done: 0 };
+  try { await store.savePlan(p); f.title.value = ''; f.time.value = ''; await reloadPlans(); autoSync(); if (isPast(p)) toast('تاریخش گذشته؛ به History رفت'); }
+  catch (err) { toast('خطا: ' + err.message); }
+});
+let planEditing = null;
+function openPlanEditor(p) {
+  planEditing = p; const f = $('#plan-form');
+  f.title.value = p.title; f.note.value = p.note || ''; f.kind.value = p.kind; f.date.value = p.date || ''; f.time.value = p.time || ''; f.done.checked = !!p.done;
+  $('#plan-ejal').textContent = p.date ? jalaliOf(p.date) : '';
+  $('#plan-editor').returnValue = ''; $('#plan-editor').showModal();
+}
+$('#plan-form').date.addEventListener('input', e => $('#plan-ejal').textContent = e.target.value ? jalaliOf(e.target.value) : '');
+$('#plan-editor').addEventListener('close', async () => {
+  const a = $('#plan-editor').returnValue, f = $('#plan-form'), p = planEditing; planEditing = null;
+  if (!p || !a || a === 'cancel') return;
+  try {
+    if (a === 'save') await store.savePlan({ ...p, title: f.title.value.trim(), note: f.note.value.trim(), kind: f.kind.value, date: f.date.value, time: f.time.value, done: f.done.checked ? 1 : 0 });
+    else if (a === 'delete') { if (!confirm('حذف شود؟')) return; await store.removePlan(p.uid); toast('حذف شد'); }
+    await reloadPlans(); autoSync();
+  } catch (e) { toast('خطا: ' + e.message); }
+});
+// a new day: today's plans move to History by themselves
+let lastDay = todayYmd();
+setInterval(() => { if (todayYmd() !== lastDay) { lastDay = todayYmd(); $('#plan-quick').dataset.v = ''; if (page === 'plans') renderPlans(); } }, 60000);
+
+// ------------------------------------------------------------ font: system (like ChatGPT) or Vazirmatn, remembered
+$$('input[name=font]').forEach(r => { r.checked = r.value === document.documentElement.dataset.font; r.onchange = () => { document.documentElement.dataset.font = r.value; localStorage.setItem('sn_font', r.value); }; });
+
 // ------------------------------------------------------------ version + theme (last choice is remembered)
 $$('.ver').forEach(e => e.textContent = 'v' + VERSION);
 function setTheme(t) {
@@ -737,11 +846,11 @@ $('#login-form').addEventListener('submit', async e => {
     const info = await fetch('/api/info').then(r => r.json()).catch(() => ({}));
     if (info.auth && !store.token) showLogin();
   }
-  renderFilters();
+  renderFilters(); go(localStorage.getItem('sn_group') || 'memory');
   if (!document.body.classList.contains('locked')) { await reload(); updateBadge(); }
   document.body.classList.remove('booting');
   if (isApp) { autoSync(); store.retryPending().then(n => n && reload()); }
   const locked = () => document.body.classList.contains('locked');
   document.addEventListener('visibilitychange', () => { if (document.hidden || locked()) return; isApp ? autoSync() : reload(); });
-  setInterval(() => { if (document.hidden || locked() || $('#editor').open || $('#info-editor').open) return; isApp ? autoSync() : reload(); }, isApp ? 60000 : 30000);
+  setInterval(() => { if (document.hidden || locked() || $('#editor').open || $('#info-editor').open || $('#plan-editor').open) return; isApp ? autoSync() : reload(); }, isApp ? 60000 : 30000);
 })();

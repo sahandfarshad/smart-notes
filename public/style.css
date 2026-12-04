@@ -11,7 +11,7 @@ html[data-theme="light"] { color-scheme: light;
   --shadow: 0 1px 2px rgba(16,24,40,.05), 0 8px 24px -14px rgba(16,24,40,.18); --glass: rgba(255, 255, 255, .78); }
 [hidden] { display: none !important; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font-family: Vazirmatn, Tahoma, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
 body { padding: 0 0 calc(78px + env(safe-area-inset-bottom)); min-height: 100vh;
   background: radial-gradient(1200px 500px at 85% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%), var(--bg); background-attachment: fixed; }
 body.booting > *, body.locked > :not(#login-screen):not(#toast) { display: none !important; }
@@ -270,3 +270,32 @@ dialog[open] { animation: pop .18s cubic-bezier(.2,.8,.2,1); }
 .login-card h2 { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+
+/* ---------- v4.7: fonts, sections with sub-tabs, plans ---------- */
+html { --font: ui-sans-serif, -apple-system, system-ui, "Segoe UI", Roboto, "Noto Sans Arabic", "Noto Sans", Tahoma, Arial, sans-serif; }
+html[data-font="vazir"] { --font: Vazirmatn, Tahoma, system-ui, sans-serif; }
+input, textarea, select, button, .btn { font-family: var(--font); }
+html[data-font="system"] .brand, html[data-font="system"] .tb-name, html[data-font="system"] .ititle, html[data-font="system"] .ptitle { font-weight: 600; }
+.subtabs { position: sticky; top: calc(58px + env(safe-area-inset-top)); z-index: 8; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  padding: 8px max(16px, calc((100% - 1100px) / 2 + 16px)); background: var(--glass); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.subtabs button { white-space: nowrap; border-radius: 999px; padding: 6px 14px; font-size: .86rem; background: transparent; border-color: transparent; color: var(--muted); }
+.subtabs button:hover { color: var(--text); background: color-mix(in srgb, var(--card) 70%, transparent); }
+.subtabs button.active { color: #fff; background: var(--grad); box-shadow: 0 6px 16px -8px rgba(59,130,246,.8); }
+#topbar { top: 0; }
+.plan-quick { display: grid; grid-template-columns: 1fr 150px 110px auto; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 6px; box-shadow: var(--shadow); }
+.plan-quick input { border-color: transparent; background: var(--bg2); }
+.plan-quick button { font-weight: 700; }
+@media (max-width: 640px) { .plan-quick { grid-template-columns: 1fr 1fr; } .plan-quick input[name=title] { grid-column: 1 / -1; } .plan-quick button { grid-column: 1 / -1; } }
+.plist { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.plan { display: flex; gap: 12px; align-items: flex-start; background: linear-gradient(180deg, color-mix(in srgb, var(--card) 96%, #fff 4%), var(--card)); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow); transition: border-color .15s, transform .12s; }
+.plan:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.pcheck { flex: none; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 60%, var(--line)); background: transparent; color: #fff; font-weight: 700; display: grid; place-items: center; margin-top: 1px; }
+.plan.done .pcheck { background: var(--grad); border-color: transparent; }
+.pbody { flex: 1; min-width: 0; cursor: pointer; }
+.ptitle { font-weight: 700; }
+.plan.done .ptitle { text-decoration: line-through; color: var(--muted); }
+.pnote { color: var(--muted); font-size: .85rem; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+.pmeta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: .76rem; color: var(--muted); }
+.pmeta .pkind, .pmeta .pleft { border-radius: 999px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent); }
+.igroup-h .ncount { direction: ltr; }
