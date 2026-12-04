@@ -224,24 +224,24 @@ const fmtSize = n => (n >= 1048576 ? faNum((n / 1048576).toFixed(n >= 104857600 
 const matchInfo = (i, q) => q.split(' ').every(w => normalize(i.title + ' ' + i.text + ' ' + (i.category || '') + ' ' + filesOf(i).map(f => f.name).join(' ')).includes(w));
 function infoCard(i, showCat) {
   const url = firstUrl(i.text), imgs = imgsOf(i), files = filesOf(i);
-  const pin = files.length ? `<span class="ipin" title="${esc(files.map(f => f.name).join('، '))}">📌 ${faNum(files.length)}</span>` : '';
+  const pin = files.length ? `<span class="ipin" title="${esc(files.map(f => f.name).join('، '))}">📎 ${faNum(files.length)}</span>` : '';
   const media = imgs.length
     ? `<div class="imedia" data-act="view"><img src="${esc(imgs[0])}" alt="" loading="lazy" />${imgs.length > 1 ? `<span class="icount">🖼️ ${faNum(imgs.length)}</span>` : ''}${pin}</div>`
     : i.text ? `<div class="imedia itextbox" data-act="copy" title="برای کپی بزنید"><div>${esc(i.text)}</div>${pin}</div>`
     : files.length ? `<div class="imedia ifilebox" data-act="view"><b>📄</b><div>${esc(files[0].name)}</div>${pin}</div>`
     : `<div class="imedia itextbox" data-act="edit"><div>📝</div></div>`;
-  return `<div class="icard" data-uid="${esc(i.uid)}">
+  return `<div class="icard${i.pinned ? ' pinned' : ''}" data-uid="${esc(i.uid)}">
     ${media}
     <div class="ibody" data-act="${i.text ? 'copy' : 'view'}">
       <div class="ititle">${esc(i.title || (i.text ? i.text.split('\n')[0] : files[0]?.name || 'بدون عنوان'))}</div>
       <div class="imeta">${showCat && i.category ? `<span class="icat">${esc(i.category)}</span>` : ''}${imgs.length && i.text ? `<span class="itext">${esc(i.text)}</span>` : `<span class="idate">${esc(fmtDate(i.created_at))}</span>`}</div>
     </div>
     <div class="iacts">
-      ${i.text ? '<button data-act="copy" class="primary">📋 کپی</button>' : ''}
-      ${url ? '<button data-act="open">🔗 باز</button>' : ''}
+      ${i.text ? '<button data-act="copy" class="primary" title="کپی">📋<span class="bl cl"> کپی</span></button>' : ''}
+      ${url ? '<button data-act="open" title="باز کردن لینک">🔗<span class="bl"> باز</span></button>' : ''}
       ${imgs.length === 1 && !files.length ? '<button data-act="img">🖼️ کپی عکس</button>' : ''}
       ${imgs.length > 1 || files.length ? '<button data-act="view">👁️ همه</button>' : ''}
-      <span class="grow"></span><button data-act="edit" title="ویرایش">✏️</button>
+      <span class="grow"></span><button data-act="pin" class="pinbtn${i.pinned ? ' on' : ''}" title="${i.pinned ? 'برداشتن از پرکاربردها' : 'سنجاق در بالا (در دسته‌اش هم می‌ماند)'}">📌</button><button data-act="edit" title="ویرایش">✏️</button>
     </div></div>`;
 }
 function bindInfoCards(root) {
@@ -254,13 +254,22 @@ function bindInfoCards(root) {
     else if (act === 'view') openInfoView(i);
     else if (act === 'img') copyImage(i, imgsOf(i)[0], 0);
     else if (act === 'edit') openInfoEditor(i);
+    else if (act === 'pin') {
+      try { await store.saveInfo({ ...i, pinned: i.pinned ? 0 : 1 }); toast(i.pinned ? 'از پرکاربردها برداشته شد' : '📌 به پرکاربردها اضافه شد'); await reloadInfos(); autoSync(); }
+      catch (err) { toast('خطا: ' + err.message); }
+    }
   });
 }
 const EMPTY_INFO = 'چیزهایی که هر روز لازم دارید (لینک، شماره کارت، آدرس، عکس کارت ملی، فایل…) را اینجا بگذارید تا با یک لمس کپی یا باز شوند. 🔒 متن، عکس و فایل‌ها هیچ‌وقت برای هوش مصنوعی فرستاده نمی‌شوند.';
+// pinned cards are shown a second time at the top; the card itself stays where it is (time order / its category)
+function pinnedBlock(list) {
+  const p = list.filter(i => i.pinned); if (!p.length) return '';
+  return `<div class="pinned-wrap"><div class="igroup-h">📌 پرکاربردها<span class="ncount">${faNum(p.length)}</span></div><div class="infos">${p.map(i => infoCard(i, true)).join('')}</div></div>`;
+}
 function renderInfos() {
   const q = normalize($('#qi').value);
   const list = q ? infos.filter(i => matchInfo(i, q)) : infos;
-  $('#infos').innerHTML = list.map(i => infoCard(i, false)).join('') || `<p class="hint">${infos.length ? 'چیزی پیدا نشد.' : EMPTY_INFO}</p>`;
+  $('#infos').innerHTML = (list.length ? pinnedBlock(list) : '') + (list.map(i => infoCard(i, false)).join('') || `<p class="hint">${infos.length ? 'چیزی پیدا نشد.' : EMPTY_INFO}</p>`);
   bindInfoCards($('#infos'));
 }
 $('#qi').addEventListener('input', renderInfos);
@@ -276,7 +285,7 @@ function renderInfoCats() {
   $('#icat-ai').hidden = !infos.some(i => !i.category && i.title);
   const groups = [...cats.map(c => [c, list.filter(i => i.category === c)]), ...(none.length ? [[NO_CAT, none]] : [])]
     .filter(([c]) => !icat || icat === c);
-  $('#icats').innerHTML = groups.map(([c, l]) => `<div class="igroup"><div class="igroup-h">${c === NO_CAT ? 'بدون دسته' : '📁 ' + esc(c)}<span class="ncount">${faNum(l.length)}</span></div>
+  $('#icats').innerHTML = (icat ? '' : pinnedBlock(list)) + groups.map(([c, l]) => `<div class="igroup"><div class="igroup-h">${c === NO_CAT ? 'بدون دسته' : '📁 ' + esc(c)}<span class="ncount">${faNum(l.length)}</span></div>
     <div class="infos">${l.map(i => infoCard(i, false)).join('')}</div></div>`).join('') || `<p class="hint">${infos.length ? 'چیزی پیدا نشد.' : EMPTY_INFO}</p>`;
   bindInfoCards($('#icats'));
 }
@@ -345,16 +354,26 @@ function openInfoView(i) {
   viewing = i; const imgs = imgsOf(i), files = filesOf(i);
   $('#iv-title').textContent = i.title || '';
   $('#iv-body').innerHTML = (i.text ? `<div class="ivtext" dir="auto">${esc(i.text)}</div><div class="row"><button type="button" data-iv="copytext" class="primary">📋 کپی متن</button>${firstUrl(i.text) ? '<button type="button" data-iv="open">🔗 باز کردن</button>' : ''}</div>` : '') +
-    (files.length ? `<div class="filelist">${files.map((f, n) => `<div class="fileitem"><span class="fi-ic">📌</span><span class="fi-name" dir="auto">${esc(f.name)}</span><span class="fi-size">${fmtSize(f.size)}</span><button type="button" data-iv="file" data-n="${n}" class="primary">⬇️ دریافت</button></div>`).join('')}</div>` : '') +
-    imgs.map((d, n) => `<figure class="ivimg"><img src="${esc(d)}" alt="" /><div class="row">${imgs.length > 1 ? `<span class="hint">${faNum(n + 1)} از ${faNum(imgs.length)}</span>` : ''}<button type="button" data-iv="copy" data-n="${n}">📋 کپی عکس</button><button type="button" data-iv="share" data-n="${n}">📤 اشتراک / ذخیره</button></div></figure>`).join('');
+    (files.length ? `<div class="filelist">${files.map((f, n) => `<div class="fileitem"><span class="fi-ic">📎</span><span class="fi-name" dir="auto">${esc(f.name)}</span><span class="fi-size">${fmtSize(f.size)}</span><button type="button" data-iv="file" data-n="${n}" class="primary">⬇️ دریافت</button></div>`).join('')}</div>` : '') +
+    imgs.map((d, n) => `<figure class="ivimg"><img src="${esc(d)}" alt="" /><button type="button" data-iv="rmimg" data-n="${n}" class="ivrm" title="حذف این عکس">🗑️</button><div class="row">${imgs.length > 1 ? `<span class="hint">${faNum(n + 1)} از ${faNum(imgs.length)}</span>` : ''}<button type="button" data-iv="copy" data-n="${n}">📋 کپی عکس</button><button type="button" data-iv="share" data-n="${n}">📤 اشتراک / ذخیره</button></div></figure>`).join('');
   $$('#iv-body [data-iv]').forEach(b => b.onclick = async e => {
     e.preventDefault(); const n = Number(b.dataset.n || 0), act = b.dataset.iv;
     if (act === 'copytext') toast(await copyText(i.text) ? '✅ کپی شد' : 'کپی نشد');
     else if (act === 'open') window.open(firstUrl(i.text), '_blank', 'noopener');
     else if (act === 'file') openFile(files[n]);
+    else if (act === 'rmimg') {
+      if (!confirm(`عکس ${faNum(n + 1)} حذف شود؟`)) return;
+      const rest = imgs.filter((_, k) => k !== n);
+      try {
+        const saved = await store.saveInfo({ ...i, images: rest, image: rest[0] || '' });
+        toast('🗑️ عکس حذف شد'); await reloadInfos(); autoSync();
+        const fresh = infos.find(x => x.uid === i.uid) || saved || { ...i, images: rest, image: rest[0] || '' };
+        const y = $('#iv-body').scrollTop; openInfoView(fresh); $('#iv-body').scrollTop = y; // stay in the viewer
+      } catch (err) { toast('خطا: ' + err.message); }
+    }
     else if (act === 'copy') copyImage(i, imgs[n], n); else shareImage(i, imgs[n], n);
   });
-  $('#info-view').showModal();
+  if (!$('#info-view').open) $('#info-view').showModal();
 }
 $('#info-view').addEventListener('close', () => {
   const a = $('#info-view').returnValue, i = viewing; viewing = null; $('#info-view').returnValue = '';
@@ -368,7 +387,7 @@ function renderGallery() {
   $$('#info-gallery [data-first]').forEach(b => b.onclick = e => { e.preventDefault(); const [d] = infoImages.splice(Number(b.dataset.first), 1); infoImages.unshift(d); renderGallery(); });
 }
 function renderFileList() {
-  $('#info-filelist').innerHTML = infoFiles.map((f, n) => `<div class="fileitem${f.uploading ? ' up' : ''}"><span class="fi-ic">📌</span><span class="fi-name" dir="auto">${esc(f.name)}</span>
+  $('#info-filelist').innerHTML = infoFiles.map((f, n) => `<div class="fileitem${f.uploading ? ' up' : ''}"><span class="fi-ic">📎</span><span class="fi-name" dir="auto">${esc(f.name)}</span>
     <span class="fi-size">${f.uploading ? faNum(Math.round((f.progress || 0) * 100)) + '٪' : fmtSize(f.size)}</span>${f.uploading ? `<span class="fi-bar"><i style="width:${Math.round((f.progress || 0) * 100)}%"></i></span>` : `<button type="button" data-rmf="${n}" class="danger" title="حذف فایل">✕</button>`}</div>`).join('');
   $$('#info-filelist [data-rmf]').forEach(b => b.onclick = e => { e.preventDefault(); infoFiles.splice(Number(b.dataset.rmf), 1); renderFileList(); });
 }

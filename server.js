@@ -55,6 +55,7 @@ const icols = db.prepare('PRAGMA table_info(infos)').all().map(c => c.name);
 if (!icols.includes('images')) { db.exec("ALTER TABLE infos ADD COLUMN images TEXT NOT NULL DEFAULT '[]'"); db.exec("UPDATE infos SET images=json_array(image) WHERE image<>''"); }
 if (!icols.includes('category')) db.exec("ALTER TABLE infos ADD COLUMN category TEXT NOT NULL DEFAULT ''");
 if (!icols.includes('files')) db.exec("ALTER TABLE infos ADD COLUMN files TEXT NOT NULL DEFAULT '[]'");
+if (!icols.includes('pinned')) db.exec('ALTER TABLE infos ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0'); // v4.7.1: shown again at the top, stays in its category
 db.exec(`CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, type TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
 
 const getSetting = (k, def) => { const r = db.prepare('SELECT value FROM settings WHERE key=?').get(k); return r ? JSON.parse(r.value) : def; };
@@ -101,11 +102,11 @@ const withSavedKey = p => ({ ...cleanProvider(p || {}, getSetting('providers', [
 // ---- useful info (no AI access: these functions are never used by classify())
 const jsonArr = v => { if (Array.isArray(v)) return v; try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 const parseInfo = r => { if (!r) return r; const images = jsonArr(r.images); if (!images.length && r.image) images.push(r.image);
-  return { uid: r.uid, title: r.title, text: r.text, images, image: images[0] || '', files: jsonArr(r.files), category: r.category || '', ord: r.ord, deleted: r.deleted ? 1 : 0, created_at: r.created_at, updated_at: r.updated_at }; };
+  return { uid: r.uid, title: r.title, text: r.text, images, image: images[0] || '', files: jsonArr(r.files), category: r.category || '', pinned: r.pinned ? 1 : 0, ord: r.ord, deleted: r.deleted ? 1 : 0, created_at: r.created_at, updated_at: r.updated_at }; };
 const getInfo = uid => parseInfo(db.prepare('SELECT * FROM infos WHERE uid=?').get(uid));
 const allInfos = (withDeleted = false) => db.prepare(`SELECT * FROM infos ${withDeleted ? '' : 'WHERE deleted=0'} ORDER BY ord, created_at DESC`).all().map(parseInfo);
-const upsertInfo = db.prepare(`INSERT INTO infos(uid,title,text,image,images,files,category,ord,deleted,created_at,updated_at) VALUES(@uid,@title,@text,@image,@images,@files,@category,@ord,@deleted,@created_at,@updated_at)
-  ON CONFLICT(uid) DO UPDATE SET title=excluded.title,text=excluded.text,image=excluded.image,images=excluded.images,files=excluded.files,category=excluded.category,ord=excluded.ord,deleted=excluded.deleted,created_at=excluded.created_at,updated_at=excluded.updated_at`);
+const upsertInfo = db.prepare(`INSERT INTO infos(uid,title,text,image,images,files,category,pinned,ord,deleted,created_at,updated_at) VALUES(@uid,@title,@text,@image,@images,@files,@category,@pinned,@ord,@deleted,@created_at,@updated_at)
+  ON CONFLICT(uid) DO UPDATE SET title=excluded.title,text=excluded.text,image=excluded.image,images=excluded.images,files=excluded.files,category=excluded.category,pinned=excluded.pinned,ord=excluded.ord,deleted=excluded.deleted,created_at=excluded.created_at,updated_at=excluded.updated_at`);
 const IMG_OK = v => /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
 const MAX_IMAGES = 20;
 function saveInfo(i) {
@@ -122,7 +123,7 @@ function saveInfo(i) {
   files = files.filter(f => f && FILE_ID(f.id) && fileRow(f.id)).map(f => { const r = fileRow(f.id); return { id: r.id, name: r.name, size: r.size, type: r.type }; });
   if (i.deleted) { images = []; files = []; }
   upsertInfo.run({ uid: s(i.uid) || crypto.randomUUID(), title: s(i.title).slice(0, 300), text: s(i.text), image: images[0] || '', images: JSON.stringify(images), files: JSON.stringify(files),
-    category: s(i.category).slice(0, 80), ord: Number(i.ord) || 0, deleted: i.deleted ? 1 : 0, created_at: s(i.created_at) || now, updated_at: s(i.updated_at) || now });
+    category: s(i.category).slice(0, 80), pinned: i.deleted ? 0 : ('pinned' in i ? (i.pinned ? 1 : 0) : old?.pinned ? 1 : 0), ord: Number(i.ord) || 0, deleted: i.deleted ? 1 : 0, created_at: s(i.created_at) || now, updated_at: s(i.updated_at) || now });
 }
 const FILE_ID = v => /^[A-Za-z0-9-]{8,64}$/.test(s(v));
 const fileRow = id => db.prepare('SELECT * FROM files WHERE id=?').get(id);

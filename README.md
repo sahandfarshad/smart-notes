@@ -94,6 +94,11 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.7.1 – pinned useful cards, delete one image
+- Pin (📌) a useful card: it shows again at the top under "پرکاربردها" and also stays in its own place and category.
+- Files on a card now show a paperclip 📎 instead of the pin.
+- In the card viewer each image has a 🗑️ button to delete just that image.
+
 ## v4.7 – sections, plans, font
 - Bottom bar has four sections, each with sub-tabs at the top: حافظه (خانه / درختی / جدول), کاربردی (همه / دسته‌ها), برنامه‌ها, تنظیمات.
 - برنامه‌ها: today's plans plus goals for 1 week, 1 month, 3 months, 6 months and 1 year, each with date and time and a done check. Anything whose date has passed moves to History by itself. Never sent to the AI. Synced and included in backups.

@@ -299,3 +299,19 @@ html[data-font="system"] .brand, html[data-font="system"] .tb-name, html[data-fo
 .pmeta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: .76rem; color: var(--muted); }
 .pmeta .pkind, .pmeta .pleft { border-radius: 999px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent); }
 .igroup-h .ncount { direction: ltr; }
+/* ---------- v4.7.1: pinned useful cards ---------- */
+.infos > .pinned-wrap { grid-column: 1 / -1; }
+.pinned-wrap { margin-bottom: 6px; padding: 12px; border-radius: 20px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%); }
+.pinned-wrap .igroup-h { margin-top: 0; }
+.icard .iacts { flex-wrap: nowrap; overflow: hidden; }
+.icard .iacts .pinbtn, .icard .iacts [data-act=edit] { flex: none; padding-inline: 7px; }
+.icard .pinbtn { filter: grayscale(1); opacity: .55; }
+.icard .pinbtn.on { filter: none; opacity: 1; border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 14%, var(--card)); }
+.icard.pinned { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.ivimg { position: relative; }
+.ivimg .ivrm { position: absolute; top: 10px; inset-inline-start: 10px; width: 40px; height: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(8,12,24,.6); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.18); color: #fff; font-size: 1.05rem; }
+.ivimg .ivrm:hover { background: rgba(220,38,38,.85); }
+@media (max-width: 520px) { .icard .iacts { gap: 4px; } .icard .iacts .bl { display: none; } .icard .iacts .pinbtn, .icard .iacts [data-act=edit], .icard .iacts [data-act=open] { padding-inline: 6px; } }
+@media (max-width: 520px) { .icard .iacts .cl { display: inline; } .icard .iacts:has([data-act=open]) .cl { display: none; } .pinned-wrap { padding: 8px; } }
