@@ -28,6 +28,23 @@
     </form>
   </section>
 
+  <!-- app PIN lock (v4.9): offline, only on the phone -->
+  <section id="pin-screen" hidden>
+    <div class="login-card pin-card">
+      <img src="icon.svg" alt="" class="login-logo" />
+      <h2 id="pin-title">کد ورود</h2>
+      <p class="hint" id="pin-hint">کد ۴ رقمی را وارد کنید</p>
+      <div class="pin-dots" id="pin-dots"><i></i><i></i><i></i><i></i></div>
+      <p id="pin-msg" class="err"></p>
+      <div class="pin-pad" id="pin-pad" dir="ltr">
+        <button type="button">1</button><button type="button">2</button><button type="button">3</button>
+        <button type="button">4</button><button type="button">5</button><button type="button">6</button>
+        <button type="button">7</button><button type="button">8</button><button type="button">9</button>
+        <button type="button" data-k="cancel" class="pin-x" id="pin-cancel">انصراف</button><button type="button">0</button><button type="button" data-k="del" class="pin-x">⌫</button>
+      </div>
+    </div>
+  </section>
+
   <header id="topbar">
     <img src="icon.svg" alt="" class="logo" />
     <div class="tb-name">دفترچه هوشمند <span class="ver app-ver"></span></div>
@@ -114,6 +131,18 @@
         <p>✅ وصل به: <b id="server-url" dir="ltr"></b><br /><span class="hint">آخرین همگام‌سازی: <span id="last-sync">—</span></span></p>
         <p class="hint">همگام‌سازی خودکار است: موقع باز کردن اپ، بعد از هر ثبت/ویرایش/حذف و هر یک دقیقه. از هر طرف هر چیزی اضافه، ویرایش یا حذف شود، طرف دیگر هم همان می‌شود.</p>
         <div class="row"><button id="sync-now" class="primary">🔄 همگام‌سازی الان</button><button id="disconnect" class="danger">قطع اتصال</button></div>
+      </div>
+    </div>
+
+    <div id="pin-settings" hidden>
+      <h3>🔒 قفل اپ</h3>
+      <div class="box">
+        <p class="hint">کد ۴ رقمی فقط روی همین گوشی و آفلاین ذخیره می‌شود (به‌صورت هش) و به سرور یا هوش مصنوعی نمی‌رود. اگر کد را فراموش کنید، تنها راه پاک کردن داده‌های اپ است؛ پس قبلش به سرور وصل و همگام باشید.</p>
+        <p id="pin-state"></p>
+        <label id="pin-after-row">قفل شدن بعد از خروج از اپ
+          <select id="pin-after"><option value="0">فوری</option><option value="60">۱ دقیقه</option><option value="300">۵ دقیقه</option></select>
+        </label>
+        <div class="row"><button id="pin-set" class="primary">تنظیم کد</button><button id="pin-change">تغییر کد</button><button id="pin-remove" class="danger">حذف کد</button></div>
       </div>
     </div>
 

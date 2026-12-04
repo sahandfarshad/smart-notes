@@ -94,6 +94,12 @@ npm install && npm start      # http://localhost:8080
 - 🔒 **The AI never sees this section**: it lives in its own table (`infos`) on the server and its own store on the phone, and is never passed to the classifier.
 - Synced with the Android app incrementally (only new or changed items travel, so images don't slow sync), and included in backup/restore.
 
+## v4.9.0 – app PIN lock (Android, offline)
+- Settings › 🔒 قفل اپ: set, change or remove a 4-digit code. Stored only on the phone as a PBKDF2 hash; never synced or sent anywhere.
+- Asks for the code on start and after leaving the app (immediately, 1 min or 5 min). After 5 wrong tries: wait 30s, doubling up to 1h.
+- Forgot the code: clear the app's data (sync to the server first).
+- The APK also gets v4.8 public share links (needs a connected server).
+
 ## v4.8.0 – public share links (like Dropbox)
 - In the card viewer, 🌐 creates a public link for ONE item: the card text, one image or one file. Choose how long it works (1 hour, 1 day, 7 days, 30 days or no expiry).
 - The link is a random 256-bit token (/s/…). It opens only that item; no login, no access to anything else. Wrong, expired or revoked links all show the same "not found".

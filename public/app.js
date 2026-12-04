@@ -893,6 +893,77 @@ $('#login-form').addEventListener('submit', async e => {
   finally { b.disabled = false; }
 });
 
+// ------------------------------------------------------------ app PIN lock (v4.9): offline, phone only.
+// Stored as PBKDF2-SHA256 (random salt) in localStorage; never synced. Wrong tries => growing wait.
+const PIN_ON = isApp || localStorage.getItem('sn_pin_dev') === '1';
+const pinRec = () => { try { return JSON.parse(localStorage.getItem('sn_pin') || 'null'); } catch { return null; } };
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function pinHash(pin, salt) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), c => c.charCodeAt(0)), iterations: 150000 }, k, 256));
+}
+async function pinSave(pin) { const salt = b64(crypto.getRandomValues(new Uint8Array(16))); localStorage.setItem('sn_pin', JSON.stringify({ salt, hash: await pinHash(pin, salt) })); }
+async function pinCheck(pin) { const r = pinRec(); return !!r && (await pinHash(pin, r.salt)) === r.hash; }
+const pinWait = () => Math.max(0, Number(localStorage.getItem('sn_pin_until') || 0) - Date.now());
+let pinMode = null, pinBuf = '', pinFirst = '', pinDone = null, pinTimer = null;
+function pinDraw() {
+  $$('#pin-dots i').forEach((d, k) => d.classList.toggle('on', k < pinBuf.length));
+  const w = pinWait(); $$('#pin-pad button:not(.pin-x)').forEach(b => b.disabled = w > 0);
+  if (w > 0) { $('#pin-msg').textContent = `تلاش زیاد؛ ${faNum(Math.ceil(w / 1000))} ثانیه صبر کنید`; clearTimeout(pinTimer); pinTimer = setTimeout(pinDraw, 1000); }
+  else if (/صبر کنید/.test($('#pin-msg').textContent)) $('#pin-msg').textContent = '';
+}
+// mode: unlock | verify (before change/remove) | set
+function pinOpen(mode, done) {
+  pinMode = mode; pinBuf = ''; pinFirst = ''; pinDone = done;
+  $('#pin-title').textContent = mode === 'set' ? 'کد جدید' : 'کد ورود';
+  $('#pin-hint').textContent = mode === 'set' ? 'یک کد ۴ رقمی انتخاب کنید' : mode === 'verify' ? 'کد فعلی را وارد کنید' : 'کد ۴ رقمی را وارد کنید';
+  $('#pin-cancel').style.visibility = mode === 'unlock' ? 'hidden' : 'visible';
+  $('#pin-msg').textContent = ''; $$('dialog[open]').forEach(d => { if (mode === 'unlock') d.close(); });
+  $('#pin-screen').hidden = false; document.body.classList.add('pinlocked'); pinDraw();
+}
+function pinClose() { $('#pin-screen').hidden = true; document.body.classList.remove('pinlocked'); pinMode = null; pinBuf = ''; }
+function pinShake(msg) { $('#pin-msg').textContent = msg; const d = $('#pin-dots'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); pinBuf = ''; pinDraw(); }
+async function pinFull() {
+  const pin = pinBuf;
+  if (pinMode === 'set') {
+    if (!pinFirst) { pinFirst = pin; pinBuf = ''; $('#pin-hint').textContent = 'همان کد را دوباره وارد کنید'; return pinDraw(); }
+    if (pin !== pinFirst) { pinFirst = ''; $('#pin-hint').textContent = 'یک کد ۴ رقمی انتخاب کنید'; return pinShake('دو کد یکی نبود؛ دوباره'); }
+    await pinSave(pin); const d = pinDone; pinClose(); toast('🔒 کد ورود تنظیم شد'); d?.(true); return;
+  }
+  if (await pinCheck(pin)) { localStorage.removeItem('sn_pin_fails'); localStorage.removeItem('sn_pin_until'); const d = pinDone; pinClose(); d?.(true); return; }
+  const f = Number(localStorage.getItem('sn_pin_fails') || 0) + 1; localStorage.setItem('sn_pin_fails', f);
+  if (f >= 5) localStorage.setItem('sn_pin_until', Date.now() + Math.min(30000 * 2 ** (f - 5), 3600e3)); // 30s, 1m, 2m … max 1h
+  pinShake('کد اشتباه است');
+}
+function pinKey(k) {
+  if (!pinMode) return;
+  if (k === 'cancel') { if (pinMode !== 'unlock') { const d = pinDone; pinClose(); d?.(false); } return; }
+  if (k === 'del') { pinBuf = pinBuf.slice(0, -1); return pinDraw(); }
+  if (pinWait() > 0 || pinBuf.length >= 4 || !/^\d$/.test(k)) return;
+  pinBuf += k; pinDraw(); if (pinBuf.length === 4) setTimeout(pinFull, 120);
+}
+$$('#pin-pad button').forEach(b => b.onclick = e => { e.preventDefault(); pinKey(b.dataset.k || b.textContent.trim()); });
+document.addEventListener('keydown', e => { if (!pinMode) return; if (/^\d$/.test(e.key)) pinKey(e.key); else if (e.key === 'Backspace') pinKey('del'); else if (e.key === 'Escape') pinKey('cancel'); });
+const pinLock = () => { if (PIN_ON && pinRec() && pinMode !== 'unlock') pinOpen('unlock'); };
+let pinHiddenAt = 0;
+if (PIN_ON) document.addEventListener('visibilitychange', () => {
+  if (!pinRec()) return;
+  const after = Number(localStorage.getItem('sn_pin_after') ?? 60);
+  if (document.hidden) { pinHiddenAt = Date.now(); if (after === 0) pinLock(); }
+  else if (pinHiddenAt && Date.now() - pinHiddenAt >= after * 1000) pinLock();
+});
+function pinSettings() {
+  if (!PIN_ON) return; $('#pin-settings').hidden = false; const on = !!pinRec();
+  $('#pin-state').textContent = on ? '✅ قفل فعال است' : 'قفل خاموش است';
+  $('#pin-set').hidden = on; $('#pin-change').hidden = !on; $('#pin-remove').hidden = !on; $('#pin-after-row').hidden = !on;
+  $('#pin-after').value = localStorage.getItem('sn_pin_after') ?? '60';
+}
+$('#pin-after').onchange = () => { localStorage.setItem('sn_pin_after', $('#pin-after').value); toast('ذخیره شد'); };
+$('#pin-set').onclick = e => { e.preventDefault(); pinOpen('set', () => { go('settings'); pinSettings(); }); };
+$('#pin-change').onclick = e => { e.preventDefault(); pinOpen('verify', ok => ok ? pinOpen('set', () => pinSettings()) : null); };
+$('#pin-remove').onclick = e => { e.preventDefault(); pinOpen('verify', ok => { if (!ok) return; ['sn_pin', 'sn_pin_fails', 'sn_pin_until'].forEach(k => localStorage.removeItem(k)); toast('🔓 کد ورود حذف شد'); pinSettings(); }); };
+pinSettings();
+
 // ------------------------------------------------------------ boot
 (async () => {
   if (isApp) {
@@ -904,6 +975,7 @@ $('#login-form').addEventListener('submit', async e => {
     const info = await fetch('/api/info').then(r => r.json()).catch(() => ({}));
     if (info.auth && !store.token) showLogin();
   }
+  pinLock(); // phone: PIN first (offline)
   renderFilters(); go(localStorage.getItem('sn_group') || 'memory');
   if (!document.body.classList.contains('locked')) { await reload(); updateBadge(); }
   document.body.classList.remove('booting');
